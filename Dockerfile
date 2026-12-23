@@ -44,7 +44,7 @@ RUN case "$TARGETARCH" in \
 COPY . .
 RUN cargo about generate -c .config/about.toml .config/about.hbs -o THIRD_PARTY_NOTICES.html
 
-FROM alpine:3.24 AS runtime
+FROM alpine:3.25 AS runtime
 RUN addgroup -S nonroot && adduser -S nonroot -G nonroot
 RUN mkdir /data && chown nonroot:nonroot /data
 COPY --from=builder /gramps-web-mcp-rs /usr/local/bin/gramps-web-mcp-rs
