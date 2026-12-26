@@ -36,3 +36,10 @@ replaced whole, not merged — to change one item, read the list with
 a field (Gramps Web may reject removing a required field — to clear a
 value, send an empty value instead). If `data` includes `handle`, it must
 match the `handle` argument.
+
+Every write is recorded as a transaction. `get_history` lists them, newest
+first, for the whole tree or for one object (`object_type` + `handle`); with
+a `transaction_id` and `detail: true` it shows only the fields that
+transaction changed. Use it to check what a write really did, or to find
+what went wrong. `check_undo` tells whether a transaction can still be
+undone: only while no later change touched the same objects.
