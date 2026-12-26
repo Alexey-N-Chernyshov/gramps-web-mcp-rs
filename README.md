@@ -18,6 +18,7 @@ Built with three priorities: efficiency in every sense (small footprint, low tok
 - Apache-2.0 licensed.
 - Full CRUD for every Gramps object type (person, family, event, place, source, citation, repository, note, media, tag), plus merge for every type Gramps itself supports merging on.
 - Structured queries: GOQL expressions and Gramps' own native filter rules — not just free-text search.
+- Duplicate finder to call before creating a person or a family: tolerant of spelling variants, shortened first names and estimated dates, aware of parents and spouses. Read-only; it returns hints with their reasons.
 - Per-user OAuth 2.1 (Authorization Code + PKCE + Dynamic Client Registration) or a static bearer token, for the HTTP transport.
 - Read-only mode that exposes only read tools.
 

@@ -42,7 +42,7 @@ async fn list_tools_returns_all_tools_with_valid_descriptions_and_schemas() {
     let harness = McpHarness::new(test_config(false)).await;
     let tools = harness.list_tools().await;
 
-    assert_eq!(tools.len(), 44, "expected all 44 tools, got: {tools:?}");
+    assert_eq!(tools.len(), 45, "expected all 45 tools, got: {tools:?}");
 
     for tool in &tools {
         assert!(
@@ -101,6 +101,10 @@ async fn readonly_mode_hides_write_tools() {
     assert!(
         names.contains(&"search"),
         "readonly mode should still publish read tools, got: {names:?}"
+    );
+    assert!(
+        names.contains(&"find_duplicates"),
+        "find_duplicates writes nothing, readonly mode should publish it, got: {names:?}"
     );
 
     // Hidden, not just unlisted: calling it directly is rejected too.
@@ -631,5 +635,125 @@ async fn gramps_sync_token_is_exchanged_for_a_jwt_without_a_login_call() {
     assert!(
         !result.is_error.unwrap_or(false),
         "expected success, got: {result:?}"
+    );
+}
+
+// ── find_duplicates: arguments and failures ───────────────────────────────
+
+#[tokio::test]
+async fn find_duplicates_rejects_bad_arguments_before_any_request() {
+    let harness = McpHarness::new(test_config(false)).await;
+
+    let error = expect_error_text(harness.call("find_duplicates", json!({})).await);
+    assert!(error.contains("`surname`"), "got: {error}");
+
+    let error = expect_error_text(
+        harness
+            .call(
+                "find_duplicates",
+                json!({"mode": "couple", "mother": "Marie Kessler"}),
+            )
+            .await,
+    );
+    assert!(error.contains("`father` and `mother`"), "got: {error}");
+
+    let error = expect_error_text(
+        harness
+            .call(
+                "find_duplicates",
+                json!({"surname": "Kessler", "death": "last winter"}),
+            )
+            .await,
+    );
+    assert!(error.contains("`death`"), "got: {error}");
+
+    let error = expect_error_text(
+        harness
+            .call("find_duplicates", json!({"mode": "family"}))
+            .await,
+    );
+    assert!(
+        error.contains("`candidate` or `couple`"),
+        "an unknown mode should list the valid ones, got: {error}"
+    );
+}
+
+/// A failed scan must not read as "no duplicate found".
+#[tokio::test]
+async fn find_duplicates_says_nothing_was_compared_when_the_tree_cannot_be_read() {
+    let harness = McpHarness::new(test_config(false)).await;
+    let error = expect_error_text(
+        harness
+            .call("find_duplicates", json!({"surname": "Kessler"}))
+            .await,
+    );
+    assert!(
+        error.contains("could not read the tree")
+            && error.contains("not a \"no duplicate\" answer")
+            && error.contains("nothing was written"),
+        "got: {error}"
+    );
+}
+
+/// A Gramps Web too old to have the query endpoints (or one that rejects the columns the
+/// tool selects) gets an error that names the version needed, not a bare 404/422.
+#[tokio::test]
+async fn find_duplicates_explains_a_server_without_the_query_endpoints() {
+    use axum::{http::StatusCode, routing::post, Json, Router};
+
+    async fn token() -> Json<serde_json::Value> {
+        Json(json!({"access_token": "faketoken"}))
+    }
+    async fn rejected() -> (StatusCode, Json<serde_json::Value>) {
+        (
+            StatusCode::UNPROCESSABLE_ENTITY,
+            Json(json!({"error": {"code": 422, "message": "invalid select entry"}})),
+        )
+    }
+    async fn serve(app: Router) -> gramps_web_mcp_rs::config::Config {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        tokio::spawn(async move {
+            axum::serve(listener, app).await.unwrap();
+        });
+        gramps_web_mcp_rs::config::Config {
+            gramps_api_url: format!("http://{addr}")
+                .parse()
+                .expect("fake server address should be a valid URL"),
+            ..test_config(true)
+        }
+    }
+
+    // No query route at all: 404.
+    let config = serve(Router::new().route("/api/token/", post(token))).await;
+    let harness = McpHarness::new(config).await;
+    let error = expect_error_text(
+        harness
+            .call("find_duplicates", json!({"surname": "Kessler"}))
+            .await,
+    );
+    assert!(
+        error.contains("/api/people/query/ does not exist")
+            && error.contains("Gramps Web API 3.23 or newer")
+            && error.contains("not a \"no duplicate\" answer"),
+        "got: {error}"
+    );
+
+    // The route exists but does not know the selected columns: 422.
+    let app = Router::new()
+        .route("/api/token/", post(token))
+        .route("/api/people/query/", post(rejected));
+    let harness = McpHarness::new(serve(app).await).await;
+    let error = expect_error_text(
+        harness
+            .call(
+                "find_duplicates",
+                json!({"mode": "couple", "father": "Pierre Lambertin", "mother": "Marie Kessler"}),
+            )
+            .await,
+    );
+    assert!(
+        error.contains("invalid select entry") && error.contains("Gramps Web API 3.23 or newer"),
+        "got: {error}"
     );
 }

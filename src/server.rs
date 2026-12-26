@@ -20,16 +20,17 @@ use crate::{
     auth::{AuthManager, SyncTokenSource},
     client::GrampsClient,
     config::Config,
-    tools::{create, delete, get, media, merge, query, search, update},
+    tools::{create, delete, duplicates, get, media, merge, query, search, update},
 };
 use base64::Engine as _;
 use http::request::Parts;
 use params::{
     CreateCitationInput, CreateEventInput, CreateFamilyInput, CreateMediaInput, CreateNoteInput,
     CreatePersonInput, CreatePlaceInput, CreateRepositoryInput, CreateSourceInput, CreateTagInput,
-    DeleteObjectInput, GetMediaFileInput, GetObjectInput, HandleInput, HandlePairInput,
-    ListObjectsInput, MergeFamilyInput, MergeInput, MergePersonInput, ObjectTypeInput,
-    ProfileSection, QueryObjectInput, ReplaceMediaFileInput, SearchInput, UpdateInput,
+    DeleteObjectInput, DuplicateMode, FindDuplicatesInput, GetMediaFileInput, GetObjectInput,
+    HandleInput, HandlePairInput, ListObjectsInput, MergeFamilyInput, MergeInput, MergePersonInput,
+    ObjectTypeInput, ProfileSection, QueryObjectInput, ReplaceMediaFileInput, SearchInput,
+    UpdateInput,
 };
 use rmcp::{
     handler::server::{
@@ -205,6 +206,40 @@ Use `page`/`pagesize` to paginate large result sets (default page=1, pagesize=20
         )
         .await
         .map_or_else(api_err, ok_json)
+    }
+
+    #[tool(description = "\
+Find likely duplicates before creating a person or a family: compares the whole tree by \
+name (tolerating accents, particles, phonetic or one- to two-letter spelling variants of a \
+surname, alternate names, first names in any order, in a close spelling or abbreviated), \
+then by dates and by parents and spouse. `mode` \"candidate\" (default) describes the \
+person about to be created; \"couple\" takes `father` and `mother` and returns families \
+already joining them or close namesakes. Returns scored matches with reasons: hints, never \
+proof. A translated first name or a nickname is not recognised: such people are counted in \
+`same_surname_other_first_name`, not listed. Read-only.")]
+    async fn find_duplicates(
+        &self,
+        Parameters(input): Parameters<FindDuplicatesInput>,
+        context: RequestContext<RoleServer>,
+    ) -> Result<CallToolResult, McpError> {
+        let client = self.client_for(&context)?;
+        let request = duplicates::Request {
+            couple: input.mode == Some(DuplicateMode::Couple),
+            surname: input.surname,
+            first_name: input.first_name,
+            gender: input.gender,
+            birth: input.birth,
+            death: input.death,
+            tolerance_years: input.tolerance_years,
+            place: input.place,
+            father: input.father,
+            mother: input.mother,
+            spouse: input.spouse,
+            limit: input.limit,
+        };
+        duplicates::find_duplicates(&client, request)
+            .await
+            .map_or_else(|e| api_err(duplicates::explain(&e)), ok_json)
     }
 
     // ── Get ─────────────────────────────────────────────────────────────────
@@ -1433,6 +1468,9 @@ mod tests {
         let full_text = format!("{INSTRUCTIONS}{WRITE_GUIDANCE}{READONLY_NOTICE}");
         for name in [
             "search",
+            "find_duplicates",
+            "create_person",
+            "create_family",
             "query_object",
             "get_goql_reference",
             "get_rules_reference",

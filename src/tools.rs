@@ -14,6 +14,7 @@
 
 pub mod create;
 pub mod delete;
+pub mod duplicates;
 pub mod get;
 pub mod media;
 pub mod merge;
