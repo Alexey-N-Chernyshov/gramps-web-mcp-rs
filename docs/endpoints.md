@@ -4,10 +4,10 @@ Every HTTP route the server exposes when `MCP_TRANSPORT=http`.
 
 ## Always present
 
-| Path      | Method            | Auth                                                                                                                                   | Purpose                       |
-| --------- | ----------------- | -------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------- |
-| `/mcp`    | GET, POST, DELETE | Bearer token — static `MCP_AUTH_TOKEN`, or a per-user OAuth access token when `MCP_OAUTH_ENABLED=true`; none if neither is configured. | MCP Streamable HTTP endpoint. |
-| `/health` | GET               | none                                                                                                                                   | Liveness check; returns `ok`. |
+| Path      | Method            | Auth                                                                                                                                                                                                                      | Purpose                       |
+| --------- | ----------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------- |
+| `/mcp`    | GET, POST, DELETE | Bearer token — static `MCP_AUTH_TOKEN`, a per-user OAuth access token when `MCP_OAUTH_ENABLED=true`, or the user's own Gramps Web sync token when `MCP_SYNC_TOKEN_AUTH_ENABLED=true`; none if none of them is configured. | MCP Streamable HTTP endpoint. |
+| `/health` | GET               | none                                                                                                                                                                                                                      | Liveness check; returns `ok`. |
 
 ## OAuth mode only (`MCP_OAUTH_ENABLED=true`)
 

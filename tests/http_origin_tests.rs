@@ -48,6 +48,7 @@ fn test_config() -> Config {
         mcp_oauth_storage_path: "/tmp/unused-http-origin-tests.json".to_string(),
         mcp_oauth_storage_key: None,
         mcp_oauth_public_url: None,
+        mcp_sync_token_auth_enabled: false,
     }
 }
 

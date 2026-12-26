@@ -7,7 +7,7 @@
 1. **Client → MCP server**: is this caller allowed to use this server at all? Only meaningful over HTTP — stdio has no such boundary, see below.
 2. **MCP server → Gramps Web API**: which Gramps Web identity does the server act as on this caller's behalf? Applies the same way regardless of transport.
 
-The two are independent, with one exception: turning OAuth on answers both at once (see the OAuth rows below).
+The two are independent, with two exceptions: turning OAuth or sync token auth on answers both at once (see their rows below).
 
 ## stdio
 
@@ -15,27 +15,30 @@ No network exposure, so no boundary 1 at all. The server is a child process of t
 
 ## Boundary 1: client → MCP server (HTTP only)
 
-| Mode         | Config                                               | Revocation                                                                                                                                                                                                | When to use                                                                                                                   |
-| ------------ | ---------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------- |
-| None         | neither `MCP_AUTH_TOKEN` nor `MCP_OAUTH_ENABLED` set | There's no token to revoke — anyone who can reach the port already has full access. The server logs a warning ("HTTP auth disabled — set MCP_AUTH_TOKEN for public deployments") when it starts this way. | Never on the open internet. A trusted LAN/VPN only.                                                                           |
-| Static token | `MCP_AUTH_TOKEN`                                     | Change it and restart.                                                                                                                                                                                    | Single user or a small trusted group, simplest to set up.                                                                     |
-| OAuth        | `MCP_OAUTH_ENABLED=true`                             | Per session — see boundary 2's OAuth row below; this server has no separate per-session revoke of its own.                                                                                                | Several people, where each should also keep their own Gramps Web role (forces boundary 2 into per-user mode too — see below). |
+| Mode            | Config                                                                           | Revocation                                                                                                                                                                                                | When to use                                                                                                                                                                                                                                        |
+| --------------- | -------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| None            | none of `MCP_AUTH_TOKEN`, `MCP_OAUTH_ENABLED`, `MCP_SYNC_TOKEN_AUTH_ENABLED` set | There's no token to revoke — anyone who can reach the port already has full access. The server logs a warning ("HTTP auth disabled — set MCP_AUTH_TOKEN for public deployments") when it starts this way. | Never on the open internet. A trusted LAN/VPN only.                                                                                                                                                                                                |
+| Static token    | `MCP_AUTH_TOKEN`                                                                 | Change it and restart.                                                                                                                                                                                    | Single user or a small trusted group, simplest to set up.                                                                                                                                                                                          |
+| OAuth           | `MCP_OAUTH_ENABLED=true`                                                         | Per session — see boundary 2's OAuth row below; this server has no separate per-session revoke of its own.                                                                                                | Several people, where each should also keep their own Gramps Web role (forces boundary 2 into per-user mode too — see below).                                                                                                                      |
+| Sync token auth | `MCP_SYNC_TOKEN_AUTH_ENABLED=true`                                               | Per user — see boundary 2's sync token auth row below; this server holds nothing of its own to revoke.                                                                                                    | Several people who should each keep their own Gramps Web account, without a login form or a store to run — including accounts that sign in to Gramps Web through OIDC and have no password (forces boundary 2 into per-user mode too — see below). |
 
 ## Boundary 2: MCP server → Gramps Web API
 
-| Mode              | Config                              | Identity                                                                 | Revocation                                                                                                                                                                            |
-| ----------------- | ----------------------------------- | ------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Username/password | `GRAMPS_USERNAME`/`GRAMPS_PASSWORD` | One fixed service account, shared by every caller that passes boundary 1 | Change the account's password in Gramps Web and restart with the new one.                                                                                                             |
-| Sync token        | `GRAMPS_SYNC_TOKEN`                 | Same — one fixed service account                                         | Revoke the token itself from Gramps Web's Access tokens screen (Settings → User settings → Account → Access tokens) — no restart, no `SECRET_KEY` rotation, scoped to that one token. |
-| Per-user (OAuth)  | `MCP_OAUTH_ENABLED=true`            | Whichever Gramps Web account signed in at `/authorize` for that session  | Disable or delete the user in Gramps Web — takes effect within ~15 minutes. Changing just their password does **not** revoke access.                                                  |
+| Mode                       | Config                              | Identity                                                                             | Revocation                                                                                                                                                                            |
+| -------------------------- | ----------------------------------- | ------------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Username/password          | `GRAMPS_USERNAME`/`GRAMPS_PASSWORD` | One fixed service account, shared by every caller that passes boundary 1             | Change the account's password in Gramps Web and restart with the new one.                                                                                                             |
+| Sync token                 | `GRAMPS_SYNC_TOKEN`                 | Same — one fixed service account                                                     | Revoke the token itself from Gramps Web's Access tokens screen (Settings → User settings → Account → Access tokens) — no restart, no `SECRET_KEY` rotation, scoped to that one token. |
+| Per-user (OAuth)           | `MCP_OAUTH_ENABLED=true`            | Whichever Gramps Web account signed in at `/authorize` for that session              | Disable or delete the user in Gramps Web — takes effect within ~15 minutes. Changing just their password does **not** revoke access.                                                  |
+| Per-user (sync token auth) | `MCP_SYNC_TOKEN_AUTH_ENABLED=true`  | Whichever Gramps Web account owns the sync token the request carries as Bearer token | Each user revokes their own token from Gramps Web's Access tokens screen — takes effect within ~15 minutes, once the JWT it was last exchanged for expires. No restart.               |
 
 Choose exactly one:
 
 1. **Username/password** — kept for backward compatibility; prefer sync token or OAuth instead.
 2. **Sync token** — exchanged for a short-lived JWT via `POST /api/token/sync/`, re-exchanged automatically as that JWT expires, nothing to refresh manually. Narrower blast radius than username/password if it leaks: the exchanged JWT can read/write tree data but can't change the account's own password/email or manage its access tokens, which a full password login can. Requires Gramps Web 26.10.0+ (gramps-web-api 3.23+ — see [gramps-project/gramps-web-api#1032](https://github.com/gramps-project/gramps-web-api/pull/1032), which added it).
 3. **OAuth** — per-user; only exists when boundary 1 is also OAuth.
+4. **Sync token auth** — per-user; only exists when boundary 1 is also sync token auth.
 
-Username/password and sync token can pair with any boundary-1 mode above.
+Username/password and sync token can pair with the None and static token boundary-1 modes above.
 
 ## OAuth details
 
@@ -46,6 +49,19 @@ The on-disk store (registered clients, the mapping to each user's Gramps refresh
 Dynamic Client Registration (`/register`) is unauthenticated by design (RFC 7591) — anyone who can reach it gets a `client_id`. That alone grants nothing: `/authorize` still requires a real Gramps Web username and password.
 
 Token lifetimes are in [endpoints.md](endpoints.md).
+
+## Sync token auth details
+
+Each user creates a sync token in Gramps Web (Settings → User settings → Account → Access tokens → Add sync device) and gives it to their own MCP client as Bearer token. On every request the server exchanges that token via `POST /api/token/sync/` — the same exchange `GRAMPS_SYNC_TOKEN` goes through — and acts as its owner. Requires Gramps Web 26.10.0+, like `GRAMPS_SYNC_TOKEN`.
+
+Gramps Web is the only judge of a token: the server holds no Gramps credential and writes nothing to disk. It keeps the exchanged JWT in memory until it expires, one per sync token, indexed by the SHA-256 of the token.
+
+- A token Gramps Web refuses is a `401`, and isn't asked about again for a minute — `/api/token/sync/` is rate limited.
+- If Gramps Web can't answer (unreachable, rate limiting, a 5xx), the client gets a `502` instead, so it doesn't take a working token for a bad one.
+- The identity is the token of each request, not whoever opened the MCP session: a session id alone gives access to nothing.
+- The exchanged JWT carries the sync scope only (view private records, add, edit and delete objects), within the limits of the user's own [role](roles.md) — narrower than an OAuth session, which carries the full role.
+
+Compared to OAuth: no login form, so it also works for accounts that sign in to Gramps Web through OIDC; no store, no storage key, no discovery routes to expose. In return the client has to be able to send a fixed `Authorization` header.
 
 ## MCP_ALLOWED_HOSTS
 

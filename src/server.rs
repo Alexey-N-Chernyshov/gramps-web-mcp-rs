@@ -48,9 +48,10 @@ use rmcp::{
 
 #[derive(Clone)]
 pub struct GrampsMcpServer {
-    /// The single service-account client (legacy/stdio mode). `None` in OAuth
-    /// mode, where every request instead carries its own per-user client via
-    /// `RequestContext.extensions` — see `client_for`.
+    /// The single service-account client (legacy/stdio mode). `None` in the
+    /// per-user modes (OAuth, sync token auth), where every request instead
+    /// carries its own per-user client via `RequestContext.extensions` — see
+    /// `client_for`.
     client: Option<GrampsClient>,
     tools: ToolRouter<Self>,
     readonly: bool,
@@ -102,9 +103,10 @@ impl GrampsMcpServer {
     }
 
     /// Resolves the Gramps identity for the current call: the per-request
-    /// client an OAuth middleware attached to the request (see
-    /// `oauth::identity_middleware`), falling back to the single
-    /// service-account client in legacy/stdio mode.
+    /// client a per-user middleware attached to the request (see
+    /// `oauth::identity_middleware` and `sync_auth::identity_middleware`),
+    /// falling back to the single service-account client in legacy/stdio
+    /// mode.
     fn client_for(&self, context: &RequestContext<RoleServer>) -> Result<GrampsClient, McpError> {
         if let Some(client) = context
             .extensions
@@ -115,8 +117,8 @@ impl GrampsMcpServer {
         }
         self.client.clone().ok_or_else(|| {
             McpError::internal_error(
-                "no Gramps identity available for this request (OAuth mode is enabled but no \
-                 authenticated client was attached)",
+                "no Gramps identity available for this request (a per-user auth mode is enabled \
+                 but no authenticated client was attached)",
                 None,
             )
         })

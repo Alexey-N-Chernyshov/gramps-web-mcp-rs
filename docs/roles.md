@@ -1,6 +1,6 @@
 # Gramps Web roles
 
-Roles are a property of a Gramps Web user account, defined by `gramps-web-api` (`auth/const.py`), not by this server. In static-token mode, one account's role applies to every MCP client; in OAuth mode, each signed-in user's own role applies to their own session.
+Roles are a property of a Gramps Web user account, defined by `gramps-web-api` (`auth/const.py`), not by this server. In static-token mode, one account's role applies to every MCP client; in OAuth mode and with sync token auth, each user's own role applies to their own session.
 
 | Role        | Value | Can do                                    |
 | ----------- | ----- | ----------------------------------------- |
@@ -30,4 +30,4 @@ Verified against the `gramps-web-api` endpoints the tools call (`require_permiss
 - Normal use (create/update/delete/merge) → **Editor**. It covers every write operation the tools perform; nothing here needs Owner or Admin.
 - Never use **Owner** or **Admin** for the MCP account — those add tree- and user-management rights the server never needs, and in static-token mode that power is shared by every client that holds the token.
 
-In static token mode, one account's role applies to everyone using the server. In OAuth mode, each user's own Gramps Web role applies automatically — give each person the role you'd want them to have anyway.
+In static token mode, one account's role applies to everyone using the server. In OAuth mode and with sync token auth, each user's own Gramps Web role applies automatically — give each person the role you'd want them to have anyway.
