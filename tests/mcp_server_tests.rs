@@ -76,6 +76,40 @@ async fn list_tools_returns_all_tools_with_valid_descriptions_and_schemas() {
     );
 }
 
+/// Every `update_*` tool takes the optional `response` ("summary" or "full"), and its
+/// description — sent to the model with every conversation — stays one short sentence.
+#[tokio::test]
+async fn every_update_tool_takes_an_optional_response() {
+    let harness = McpHarness::new(test_config(false)).await;
+    let tools = harness.list_tools().await;
+    let updates: Vec<_> = tools
+        .iter()
+        .filter(|tool| tool.name.starts_with("update_"))
+        .collect();
+    assert_eq!(updates.len(), 10, "expected the ten update_* tools");
+
+    for tool in updates {
+        let schema = serde_json::Value::Object((*tool.input_schema).clone());
+        assert!(
+            schema["properties"]["response"].is_object(),
+            "{} should take `response`, got: {schema}",
+            tool.name
+        );
+        assert_eq!(
+            schema["required"],
+            json!(["handle", "data"]),
+            "`response` must stay optional on {}",
+            tool.name
+        );
+        let text = schema.to_string();
+        assert!(
+            text.contains("\"summary\"") && text.contains("\"full\""),
+            "{} should name both responses, got: {text}",
+            tool.name
+        );
+    }
+}
+
 #[tokio::test]
 async fn readonly_mode_hides_write_tools() {
     let harness = McpHarness::new(test_config(true)).await;
@@ -328,6 +362,23 @@ async fn update_person_rejects_non_object_data() {
             .await,
     );
     assert!(error.contains("JSON object"), "got: {error}");
+}
+
+#[tokio::test]
+async fn update_person_rejects_an_unknown_response() {
+    let harness = McpHarness::new(test_config(false)).await;
+    let error = expect_error_text(
+        harness
+            .call(
+                "update_person",
+                json!({"handle": "H1", "data": {"gender": 1}, "response": "short"}),
+            )
+            .await,
+    );
+    assert!(
+        error.contains("summary") && error.contains("full"),
+        "the error should name the accepted values, got: {error}"
+    );
 }
 
 #[tokio::test]

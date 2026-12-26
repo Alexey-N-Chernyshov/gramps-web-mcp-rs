@@ -13,6 +13,8 @@
 // limitations under the License.
 
 use crate::client::{Error, GrampsClient, Result};
+use crate::tools::update_summary::stored_as_read;
+pub use crate::tools::update_summary::UpdateOutcome;
 
 fn validate_patch<'a>(
     data: &'a serde_json::Value,
@@ -86,12 +88,18 @@ fn merge_patch(target: &mut serde_json::Value, patch: &serde_json::Value) {
 /// replaces the corresponding value whole, and `null` removes a field.
 ///
 /// There is an inherent GET/PUT race: a concurrent write between the two could be lost.
+///
+/// If the merged object would be stored as the one just read, nothing is sent: a PUT would
+/// only add an entry to the tree's history and reset the server's caches. They are compared
+/// as JSON values (`stored_as_read`): equal, or short only of empty members that the server
+/// puts back empty. Anything else is written, such as `1.0` for `1` (Gramps Web stores the
+/// float).
 async fn update_with_merge(
     client: &GrampsClient,
     endpoint: &str,
     handle: &str,
     data: &serde_json::Value,
-) -> Result<serde_json::Value> {
+) -> Result<UpdateOutcome> {
     let patch = validate_patch(data, handle)?;
 
     let mut current: serde_json::Value = client.get(&fetch_path(endpoint, handle)).await?;
@@ -100,18 +108,29 @@ async fn update_with_merge(
             "expected GET /api/{endpoint}/{handle} to return a JSON object"
         )));
     }
+    let before = current.clone();
     merge_patch(&mut current, &serde_json::Value::Object(patch.clone()));
 
-    client
-        .put(&format!("/api/{endpoint}/{handle}"), &current)
-        .await
+    let transaction = if stored_as_read(&before, &current) {
+        None
+    } else {
+        let path = format!("/api/{endpoint}/{handle}");
+        Some(client.put(&path, &current).await?)
+    };
+    Ok(UpdateOutcome::new(
+        endpoint,
+        handle,
+        before,
+        current,
+        transaction,
+    ))
 }
 
 pub async fn update_person(
     client: &GrampsClient,
     handle: &str,
     data: &serde_json::Value,
-) -> Result<serde_json::Value> {
+) -> Result<UpdateOutcome> {
     update_with_merge(client, "people", handle, data).await
 }
 
@@ -119,7 +138,7 @@ pub async fn update_family(
     client: &GrampsClient,
     handle: &str,
     data: &serde_json::Value,
-) -> Result<serde_json::Value> {
+) -> Result<UpdateOutcome> {
     update_with_merge(client, "families", handle, data).await
 }
 
@@ -127,7 +146,7 @@ pub async fn update_event(
     client: &GrampsClient,
     handle: &str,
     data: &serde_json::Value,
-) -> Result<serde_json::Value> {
+) -> Result<UpdateOutcome> {
     update_with_merge(client, "events", handle, data).await
 }
 
@@ -135,7 +154,7 @@ pub async fn update_place(
     client: &GrampsClient,
     handle: &str,
     data: &serde_json::Value,
-) -> Result<serde_json::Value> {
+) -> Result<UpdateOutcome> {
     update_with_merge(client, "places", handle, data).await
 }
 
@@ -143,7 +162,7 @@ pub async fn update_source(
     client: &GrampsClient,
     handle: &str,
     data: &serde_json::Value,
-) -> Result<serde_json::Value> {
+) -> Result<UpdateOutcome> {
     update_with_merge(client, "sources", handle, data).await
 }
 
@@ -151,7 +170,7 @@ pub async fn update_note(
     client: &GrampsClient,
     handle: &str,
     data: &serde_json::Value,
-) -> Result<serde_json::Value> {
+) -> Result<UpdateOutcome> {
     update_with_merge(client, "notes", handle, data).await
 }
 
@@ -159,7 +178,7 @@ pub async fn update_citation(
     client: &GrampsClient,
     handle: &str,
     data: &serde_json::Value,
-) -> Result<serde_json::Value> {
+) -> Result<UpdateOutcome> {
     update_with_merge(client, "citations", handle, data).await
 }
 
@@ -167,7 +186,7 @@ pub async fn update_repository(
     client: &GrampsClient,
     handle: &str,
     data: &serde_json::Value,
-) -> Result<serde_json::Value> {
+) -> Result<UpdateOutcome> {
     update_with_merge(client, "repositories", handle, data).await
 }
 
@@ -175,7 +194,7 @@ pub async fn update_tag(
     client: &GrampsClient,
     handle: &str,
     data: &serde_json::Value,
-) -> Result<serde_json::Value> {
+) -> Result<UpdateOutcome> {
     update_with_merge(client, "tags", handle, data).await
 }
 
@@ -183,7 +202,7 @@ pub async fn update_media(
     client: &GrampsClient,
     handle: &str,
     data: &serde_json::Value,
-) -> Result<serde_json::Value> {
+) -> Result<UpdateOutcome> {
     update_with_merge(client, "media", handle, data).await
 }
 

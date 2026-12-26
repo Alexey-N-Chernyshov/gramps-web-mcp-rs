@@ -36,3 +36,13 @@ replaced whole, not merged — to change one item, read the list with
 a field (Gramps Web may reject removing a required field — to clear a
 value, send an empty value instead). If `data` includes `handle`, it must
 match the `handle` argument.
+
+`update_*` tools answer with a summary: `status` ("updated", or "no change" —
+nothing is written then), `changed` (each field by path, e.g.
+`primary_name.surname_list[0].surname`, with its `old` and `new` value; for
+a list, the items `added` / `removed` and whether it was `reordered`),
+`unchanged` (fields sent that the server stored as they were) and
+`also_touched` (other objects the server updated with it, e.g. the children
+of a family). Text over 200 characters is cut around the change, `…` at each
+cut, full length after: `…excerpt… [3012 chars]`. `response: "full"` returns
+every object touched, whole, before and after.
