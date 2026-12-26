@@ -21,6 +21,7 @@ use crate::{
     client::GrampsClient,
     config::Config,
     tools::{create, delete, get, media, merge, query, search, update},
+    url_fetch::UrlFetcher,
 };
 use base64::Engine as _;
 use http::request::Parts;
@@ -52,6 +53,9 @@ pub struct GrampsMcpServer {
     /// mode, where every request instead carries its own per-user client via
     /// `RequestContext.extensions` — see `client_for`.
     client: Option<GrampsClient>,
+    /// Downloads for `create_media`'s `url` mode. Separate from the Gramps client on
+    /// purpose: it never carries a Gramps credential, and it has its own address rules.
+    url_fetcher: UrlFetcher,
     tools: ToolRouter<Self>,
     readonly: bool,
 }
@@ -61,6 +65,13 @@ impl GrampsMcpServer {
         let http = reqwest::Client::builder()
             .user_agent(concat!("gramps-web-mcp-rs/", env!("CARGO_PKG_VERSION")))
             .build()?;
+        if config.mcp_media_url_allow_private {
+            tracing::warn!(
+                "MCP_MEDIA_URL_ALLOW_PRIVATE=true — create_media may download from private \
+                 and loopback addresses"
+            );
+        }
+        let url_fetcher = UrlFetcher::new(config.mcp_media_url_allow_private)?;
         let mut tools = Self::tool_router();
         if config.gramps_readonly {
             for name in WRITE_TOOLS {
@@ -96,6 +107,7 @@ impl GrampsMcpServer {
         };
         Ok(Self {
             client,
+            url_fetcher,
             tools,
             readonly: config.gramps_readonly,
         })
@@ -719,10 +731,11 @@ list_objects + `rules` when you need to combine multiple native Gramps rules.")]
     }
 
     #[tool(description = "\
-Create a media record from a file already on the Gramps server (provide path), \
-by downloading from a URL (provide url), or by uploading bytes from the MCP client \
-itself (provide data_base64 — the only option for a file that only exists in the \
-client's own workspace).")]
+Create a media record from exactly one of: a file already on the Gramps server (path), \
+a download from a public http(s) URL (url), or bytes uploaded by the MCP client itself \
+(data_base64 — the only option for a file that only exists in the client's own \
+workspace). If the same file is already stored, its handle is returned with \
+\"already_exists\" instead of a second copy.")]
     async fn create_media(
         &self,
         Parameters(CreateMediaInput {
@@ -732,12 +745,38 @@ client's own workspace).")]
             description,
             mime,
             is_private,
+            allow_duplicate,
         }): Parameters<CreateMediaInput>,
         context: RequestContext<RoleServer>,
     ) -> Result<CallToolResult, McpError> {
         let client = self.client_for(&context)?;
-        match (path.as_deref(), url.as_deref(), data_base64.as_deref()) {
-            (_, _, Some(data_base64)) => {
+        let allow_duplicate = allow_duplicate.unwrap_or(false);
+        // An empty string is how some clients spell "not provided".
+        let given = |input: Option<String>| input.filter(|s| !s.is_empty());
+        let created = match (given(path), given(url), given(data_base64)) {
+            (Some(path), None, None) => create::create_media_from_path(
+                &client,
+                &path,
+                description.as_deref(),
+                mime.as_deref(),
+                is_private,
+            )
+            .await
+            .map(media::MediaCreated::New)
+            .map_err(media::MediaUploadError::from),
+            (None, Some(url), None) => {
+                media::create_media_from_url(
+                    &client,
+                    &self.url_fetcher,
+                    &url,
+                    description.as_deref(),
+                    mime.as_deref(),
+                    is_private,
+                    allow_duplicate,
+                )
+                .await
+            }
+            (None, None, Some(data_base64)) => {
                 let bytes = match base64::engine::general_purpose::STANDARD.decode(data_base64) {
                     Ok(bytes) => bytes,
                     Err(e) => {
@@ -746,45 +785,48 @@ client's own workspace).")]
                         ))]))
                     }
                 };
-                media::create_media_from_bytes(
+                media::store_media_bytes(
                     &client,
                     bytes,
                     description.as_deref(),
                     mime.as_deref(),
                     is_private,
+                    allow_duplicate,
                 )
                 .await
-                .map_or_else(api_err, |handle| {
-                    Ok(CallToolResult::success(vec![ContentBlock::text(format!(
-                        "Created media with handle: {handle}"
-                    ))]))
-                })
             }
-            (_, Some(url), None) => {
-                create::create_media_from_url(&client, url, description.as_deref(), mime.as_deref())
-                    .await
-                    .map_or_else(api_err, |handle| {
-                        Ok(CallToolResult::success(vec![ContentBlock::text(format!(
-                            "Created media with handle: {handle}"
-                        ))]))
-                    })
+            (path, url, data_base64) => {
+                let got: Vec<&str> = [
+                    ("path", path.is_some()),
+                    ("url", url.is_some()),
+                    ("data_base64", data_base64.is_some()),
+                ]
+                .into_iter()
+                .filter_map(|(name, is_given)| is_given.then_some(name))
+                .collect();
+                let got = if got.is_empty() {
+                    "none".to_string()
+                } else {
+                    got.join(" and ")
+                };
+                return Ok(CallToolResult::error(vec![ContentBlock::text(format!(
+                    "Exactly one of path, url, or data_base64 must be provided (got {got}). \
+                     Nothing was created."
+                ))]));
             }
-            (Some(path), None, None) => create::create_media_from_path(
-                &client,
-                path,
-                description.as_deref(),
-                mime.as_deref(),
-            )
-            .await
-            .map_or_else(api_err, |handle| {
-                Ok(CallToolResult::success(vec![ContentBlock::text(format!(
-                    "Created media with handle: {handle}"
-                ))]))
-            }),
-            (None, None, None) => Ok(CallToolResult::error(vec![ContentBlock::text(
-                "Exactly one of path, url, or data_base64 must be provided",
-            )])),
-        }
+        };
+        created.map_or_else(api_err, |created| {
+            let text = match created {
+                media::MediaCreated::New(handle) => format!("Created media with handle: {handle}"),
+                media::MediaCreated::AlreadyExists(handle) => format!(
+                    "already_exists: this exact file is already stored. Nothing was uploaded, \
+                     and the existing media object was left unchanged (description and \
+                     is_private were not applied; use update_media, or allow_duplicate=true \
+                     for a second copy). Existing media handle: {handle}"
+                ),
+            };
+            Ok(CallToolResult::success(vec![ContentBlock::text(text)]))
+        })
     }
 
     #[tool(description = "\

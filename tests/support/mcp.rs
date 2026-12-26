@@ -67,6 +67,7 @@ fn test_config_for(base_url: &str, readonly: bool) -> Config {
         mcp_allowed_origins: None,
         mcp_keep_alive: 300,
         mcp_max_media_bytes: 50 * 1024 * 1024,
+        mcp_media_url_allow_private: false,
         mcp_oauth_enabled: false,
         mcp_oauth_storage_path: "/tmp/unused-mcp-harness-tests.json".to_string(),
         mcp_oauth_storage_key: None,
@@ -92,6 +93,25 @@ impl McpHarness {
             ..test_config_for(base_url, false)
         })
         .await
+    }
+
+    /// Like [`McpHarness::connect`], with `adjust` applied to the `Config` first — for the
+    /// few tests that need a non-default setting (a small media size limit, downloads from
+    /// loopback mock servers) against a real backend.
+    #[allow(dead_code)]
+    pub async fn connect_with(
+        base_url: &str,
+        username: &str,
+        password: &str,
+        adjust: impl FnOnce(&mut Config),
+    ) -> Self {
+        let mut config = Config {
+            gramps_username: Some(username.to_string()),
+            gramps_password: Some(password.to_string().into()),
+            ..test_config_for(base_url, false)
+        };
+        adjust(&mut config);
+        Self::new(config).await
     }
 
     pub async fn new(config: Config) -> Self {

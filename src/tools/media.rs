@@ -12,7 +12,8 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-//! Client-provided media bytes: create-from-bytes, in-place binary replacement, and the
+//! Media bytes, whether sent by the client or downloaded from a URL: creation (with an
+//! optional look for a copy already stored), in-place binary replacement, and the
 //! size-limited binary readback shared by both.
 
 use std::fmt;
@@ -24,6 +25,7 @@ use crate::{
     client::{Error, GrampsClient, Result},
     models::Handle,
     tools::{create, get},
+    url_fetch::{Download, UrlFetcher},
 };
 
 fn to_hex(bytes: &[u8]) -> String {
@@ -61,7 +63,7 @@ pub(crate) fn resolve_mime(bytes: &[u8], caller_mime: Option<&str>) -> Result<St
         (Some(claimed), None) => Ok(normalize_mime(claimed)),
         (Some(claimed), Some(sniffed_mime)) => {
             let claimed_norm = normalize_mime(claimed);
-            if claimed_norm == sniffed_mime {
+            if claimed_norm == sniffed_mime || refines_sniffed_xml(&claimed_norm, &sniffed_mime) {
                 Ok(claimed_norm)
             } else {
                 Err(Error::Validation(format!(
@@ -71,6 +73,12 @@ pub(crate) fn resolve_mime(bytes: &[u8], caller_mime: Option<&str>) -> Result<St
             }
         }
     }
+}
+
+/// An XML declaration only tells sniffing "this is XML" (`text/xml`). That does not
+/// contradict a more specific XML-based type such as `image/svg+xml`.
+fn refines_sniffed_xml(mime: &str, sniffed: &str) -> bool {
+    sniffed == "text/xml" && (mime == "application/xml" || mime.ends_with("+xml"))
 }
 
 pub(crate) fn check_size(bytes: &[u8], limit: u64) -> Result<()> {
@@ -118,8 +126,10 @@ impl From<Error> for MediaUploadError {
     }
 }
 
-/// Creates a media record from client-provided bytes. Privacy, description and MIME are set
-/// before the object is ever visible as a plain record (no temporary public window).
+/// Creates a media record from client-provided bytes. Privacy, description and MIME are
+/// applied in the same call, right after the upload: Gramps Web only takes the file on
+/// `POST /api/media/`, so the record exists with default metadata until the `PUT` that
+/// follows.
 pub async fn create_media_from_bytes(
     client: &GrampsClient,
     bytes: Vec<u8>,
@@ -144,6 +154,167 @@ pub async fn create_media_from_bytes(
         });
     }
     Ok(handle)
+}
+
+/// What a creation that looks for an existing copy first ended up doing.
+#[derive(Debug, PartialEq, Eq)]
+pub enum MediaCreated {
+    New(Handle),
+    /// The same bytes were already stored under this handle; nothing was uploaded and the
+    /// existing object was left as it is.
+    AlreadyExists(Handle),
+}
+
+/// Like [`create_media_from_bytes`], but unless `allow_duplicate` is set, first looks for a
+/// media object holding the same bytes (Gramps Web itself stores a second copy under a new
+/// handle every time) and returns that one instead of uploading again.
+pub async fn store_media_bytes(
+    client: &GrampsClient,
+    bytes: Vec<u8>,
+    description: Option<&str>,
+    mime: Option<&str>,
+    is_private: Option<bool>,
+    allow_duplicate: bool,
+) -> std::result::Result<MediaCreated, MediaUploadError> {
+    if !allow_duplicate {
+        // Same checks as the upload, first: an invalid file is an error, not a lookup.
+        check_size(&bytes, client.max_media_bytes())?;
+        resolve_mime(&bytes, mime)?;
+        if let Some(handle) = find_media_by_checksum(client, &compute_md5_hex(&bytes)).await {
+            return Ok(MediaCreated::AlreadyExists(handle));
+        }
+    }
+    create_media_from_bytes(client, bytes, description, mime, is_private)
+        .await
+        .map(MediaCreated::New)
+}
+
+/// Downloads `url` and stores it the same way as client-provided bytes. Nothing is sent to
+/// Gramps Web until the download has passed every check: a failed, oversized or refused
+/// download, or a web page where a file was expected, leaves no media object behind.
+pub async fn create_media_from_url(
+    client: &GrampsClient,
+    fetcher: &UrlFetcher,
+    url: &str,
+    description: Option<&str>,
+    mime: Option<&str>,
+    is_private: Option<bool>,
+    allow_duplicate: bool,
+) -> std::result::Result<MediaCreated, MediaUploadError> {
+    let download = fetcher
+        .fetch(url, client.max_media_bytes())
+        .await
+        .map_err(|e| match e {
+            Error::Download(reason) => {
+                Error::Download(format!("{reason}. No media object was created."))
+            }
+            other => other,
+        })?;
+    let mime = mime_for_download(&download, mime)?;
+    store_media_bytes(
+        client,
+        download.bytes,
+        description,
+        mime.as_deref(),
+        is_private,
+        allow_duplicate,
+    )
+    .await
+}
+
+/// Types whose files always start with a signature that sniffing knows. Content that
+/// carries one of these labels and no signature is not that kind of file.
+const TYPES_WITH_A_SIGNATURE: &[&str] = &[
+    "image/jpeg",
+    "image/png",
+    "image/gif",
+    "image/webp",
+    "image/tiff",
+    "image/bmp",
+    "application/pdf",
+];
+
+const UTF8_BOM: &[u8] = &[0xEF, 0xBB, 0xBF];
+
+/// Picks the MIME type to declare for a download, and refuses what is not the file the
+/// caller meant: a link to a viewer, a block page or an API error answers 200 too, and
+/// would otherwise be stored as the document, under the label of the file it stands for.
+///
+/// The caller's `mime` always wins (and is then cross-checked against the content by
+/// [`resolve_mime`]). Without it, recognizable content speaks for itself, and the server's
+/// `Content-Type` is only trusted for content that sniffing cannot identify, or identifies
+/// as no more than "XML".
+fn mime_for_download(download: &Download, caller_mime: Option<&str>) -> Result<Option<String>> {
+    let sniffed = infer::get(&download.bytes);
+    // Sniffing does not look past a byte order mark, and pages do start with one.
+    let after_bom = download
+        .bytes
+        .strip_prefix(UTF8_BOM)
+        .unwrap_or(&download.bytes);
+    let announced_html = matches!(
+        download.content_type.as_deref(),
+        Some("text/html" | "application/xhtml+xml")
+    );
+    let looks_like_page = infer::text::is_html(after_bom)
+        || match sniffed {
+            // Announced as a page, and nothing in the content says it is a real file
+            // after all (an image served with the wrong header is still an image).
+            Some(kind) => announced_html && kind.matcher_type() == infer::MatcherType::Text,
+            None => announced_html,
+        };
+    let wants_page = caller_mime.is_some_and(|m| normalize_mime(m) == "text/html");
+    if looks_like_page && !wants_page {
+        return Err(Error::Validation(
+            "The URL returned a web page, not a file. No media object was created. Use the \
+             direct link to the file itself, or pass mime \"text/html\" to store the page"
+                .to_string(),
+        ));
+    }
+
+    let mime = match (caller_mime, sniffed) {
+        (Some(claimed), _) => Some(claimed.to_string()),
+        (None, Some(kind)) => download
+            .content_type
+            .clone()
+            .filter(|announced| refines_sniffed_xml(announced, kind.mime_type())),
+        (None, None) => download.content_type.clone(),
+    };
+    // `resolve_mime` takes the label's word for content it cannot identify. For a
+    // download that is not good enough: an error message served as image/jpeg is not one.
+    if sniffed.is_none() {
+        if let Some(label) = mime.as_deref().map(normalize_mime) {
+            if TYPES_WITH_A_SIGNATURE.contains(&label.as_str()) {
+                return Err(Error::Validation(format!(
+                    "The content at the URL is labelled \"{label}\" but has no \"{label}\" \
+                     signature (most likely an error message or a block page). No media \
+                     object was created. Check the link in a browser and use the direct \
+                     link to the file, or send the file with data_base64"
+                )));
+            }
+        }
+    }
+    Ok(mime)
+}
+
+/// Looks for a media object whose file has this MD5 (the `checksum` Gramps Web computes on
+/// upload). Best effort: if the query cannot be run, the answer is "none" and the caller
+/// uploads as before.
+async fn find_media_by_checksum(client: &GrampsClient, md5: &str) -> Option<Handle> {
+    let query = serde_json::json!({
+        "select": ["handle"],
+        "where_expr": format!("checksum == \"{md5}\""),
+        "limit": 1,
+    });
+    match client
+        .post::<_, serde_json::Value>("/api/media/query/", &query)
+        .await
+    {
+        Ok(found) => found["items"][0]["handle"].as_str().map(str::to_string),
+        Err(e) => {
+            tracing::debug!(%e, "media checksum lookup failed, uploading without it");
+            None
+        }
+    }
 }
 
 async fn apply_media_metadata(
@@ -358,6 +529,184 @@ mod tests {
         let bytes = [PNG_MAGIC, b"rest of a fake png"].concat();
         let err = resolve_mime(&bytes, Some("application/octet-stream")).unwrap_err();
         assert!(matches!(err, Error::Validation(_)), "got: {err:?}");
+    }
+
+    fn download(bytes: &[u8], content_type: Option<&str>) -> Download {
+        Download {
+            bytes: bytes.to_vec(),
+            content_type: content_type.map(str::to_string),
+        }
+    }
+
+    #[test]
+    fn download_that_sniffs_as_html_is_refused_whatever_its_label() {
+        let page = b"<!DOCTYPE html><html><body>Please verify you are human</body></html>";
+        for content_type in [None, Some("image/jpeg"), Some("text/html")] {
+            for caller_mime in [None, Some("image/jpeg")] {
+                let err = mime_for_download(&download(page, content_type), caller_mime)
+                    .unwrap_err()
+                    .to_string();
+                assert!(
+                    err.contains("returned a web page, not a file"),
+                    "{content_type:?}/{caller_mime:?}: {err}"
+                );
+            }
+        }
+    }
+
+    /// Bodies that are not HTML as far as plain sniffing can tell, each seen in place of an
+    /// image: a page behind a byte order mark, a page that starts with a tag sniffing does
+    /// not know, and an API error.
+    const NOT_THE_FILE: &[&[u8]] = &[
+        b"\xEF\xBB\xBF<!DOCTYPE html><html><body>Just a moment...</body></html>",
+        b"<meta charset=\"utf-8\"><title>Just a moment...</title><p>Checking</p>",
+        b"{\"error\":\"rate limited\"}",
+    ];
+
+    #[test]
+    fn download_labelled_as_a_signed_type_without_its_signature_is_refused() {
+        for body in NOT_THE_FILE {
+            for (content_type, caller_mime) in [
+                (Some("image/jpeg"), None),
+                (Some("image/jpeg"), Some("image/jpeg")),
+                (Some("application/octet-stream"), Some("image/jpeg")),
+                (None, Some("IMAGE/JPEG; q=1")),
+                (Some("application/pdf"), None),
+                (Some("image/png"), None),
+            ] {
+                let err = mime_for_download(&download(body, content_type), caller_mime)
+                    .unwrap_err()
+                    .to_string();
+                assert!(
+                    err.contains("No media object was created"),
+                    "{content_type:?}/{caller_mime:?}: {err}"
+                );
+                assert!(
+                    err.contains("not a file") || err.contains("signature"),
+                    "{content_type:?}/{caller_mime:?}: {err}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn page_behind_a_byte_order_mark_is_a_web_page() {
+        for content_type in [None, Some("image/jpeg"), Some("text/plain")] {
+            let err = mime_for_download(&download(NOT_THE_FILE[0], content_type), None)
+                .unwrap_err()
+                .to_string();
+            assert!(
+                err.contains("returned a web page"),
+                "{content_type:?}: {err}"
+            );
+        }
+        assert!(mime_for_download(&download(NOT_THE_FILE[0], None), Some("text/html")).is_ok());
+    }
+
+    #[test]
+    fn unsniffable_content_keeps_a_label_that_has_no_signature() {
+        // The signature rule is only for types that always have one: text-like files are
+        // still stored under the type their server gives them.
+        let json = NOT_THE_FILE[2];
+        let mime = mime_for_download(&download(json, Some("application/json")), None).unwrap();
+        assert_eq!(mime.as_deref(), Some("application/json"));
+
+        let svg = b"<svg xmlns=\"http://www.w3.org/2000/svg\"/>";
+        let mime = mime_for_download(&download(svg, Some("image/svg+xml")), None).unwrap();
+        assert_eq!(mime.as_deref(), Some("image/svg+xml"));
+
+        let mime = mime_for_download(&download(json, None), Some("text/plain")).unwrap();
+        assert_eq!(mime.as_deref(), Some("text/plain"));
+    }
+
+    #[test]
+    fn download_announced_as_html_is_refused_even_when_not_sniffable() {
+        let text = b"Access denied";
+        for content_type in ["text/html", "application/xhtml+xml"] {
+            assert!(mime_for_download(&download(text, Some(content_type)), None).is_err());
+        }
+        let xhtml = b"<?xml version=\"1.0\"?><html xmlns=\"http://www.w3.org/1999/xhtml\"/>";
+        assert!(mime_for_download(&download(xhtml, Some("text/html")), None).is_err());
+    }
+
+    #[test]
+    fn web_page_is_accepted_when_the_caller_asks_for_one() {
+        let page = b"<html><body>A saved parish register index</body></html>";
+        let mime = mime_for_download(
+            &download(page, Some("text/html")),
+            Some("text/html; charset=utf-8"),
+        )
+        .unwrap();
+        assert_eq!(mime.as_deref(), Some("text/html; charset=utf-8"));
+    }
+
+    #[test]
+    fn real_file_served_with_an_html_header_is_not_a_web_page() {
+        let bytes = [JPEG_MAGIC, b"rest of a fake jpeg"].concat();
+        let mime = mime_for_download(&download(&bytes, Some("text/html")), None).unwrap();
+        // None: `resolve_mime` then stores what the content sniffs as.
+        assert_eq!(mime, None);
+        assert_eq!(resolve_mime(&bytes, mime.as_deref()).unwrap(), "image/jpeg");
+    }
+
+    #[test]
+    fn announced_type_is_only_used_for_content_that_cannot_be_sniffed() {
+        // A PNG served as image/jpeg is stored as what it is, not rejected as a mismatch.
+        let png = [PNG_MAGIC, b"rest of a fake png"].concat();
+        let mime = mime_for_download(&download(&png, Some("image/jpeg")), None).unwrap();
+        assert_eq!(resolve_mime(&png, mime.as_deref()).unwrap(), "image/png");
+
+        let text = b"0 HEAD\n1 GEDC\n";
+        let mime = mime_for_download(&download(text, Some("text/plain")), None).unwrap();
+        assert_eq!(mime.as_deref(), Some("text/plain"));
+
+        let mime = mime_for_download(&download(text, None), None).unwrap();
+        assert_eq!(
+            resolve_mime(text, mime.as_deref()).unwrap(),
+            "application/octet-stream"
+        );
+    }
+
+    const SVG_WITH_DECLARATION: &[u8] =
+        b"<?xml version=\"1.0\"?><svg xmlns=\"http://www.w3.org/2000/svg\"/>";
+
+    #[test]
+    fn resolve_mime_accepts_a_specific_xml_type_for_content_sniffed_as_xml() {
+        assert_eq!(
+            resolve_mime(SVG_WITH_DECLARATION, Some("image/svg+xml")).unwrap(),
+            "image/svg+xml"
+        );
+        assert_eq!(
+            resolve_mime(SVG_WITH_DECLARATION, None).unwrap(),
+            "text/xml"
+        );
+        assert!(resolve_mime(SVG_WITH_DECLARATION, Some("image/jpeg")).is_err());
+        // Only XML is refined this way: HTML is still not whatever it claims to be.
+        assert!(resolve_mime(b"<html><body>hi</body></html>", Some("image/svg+xml")).is_err());
+    }
+
+    #[test]
+    fn announced_xml_type_is_kept_for_content_sniffed_as_xml() {
+        let svg = download(SVG_WITH_DECLARATION, Some("image/svg+xml"));
+        let mime = mime_for_download(&svg, None).unwrap();
+        assert_eq!(mime.as_deref(), Some("image/svg+xml"));
+        assert_eq!(
+            resolve_mime(SVG_WITH_DECLARATION, mime.as_deref()).unwrap(),
+            "image/svg+xml"
+        );
+
+        // An announced type that is not XML-based does not override the sniffed one.
+        let mislabelled = download(SVG_WITH_DECLARATION, Some("image/png"));
+        assert_eq!(mime_for_download(&mislabelled, None).unwrap(), None);
+    }
+
+    #[test]
+    fn caller_mime_wins_over_the_announced_type_and_is_still_cross_checked() {
+        let png = [PNG_MAGIC, b"rest of a fake png"].concat();
+        let mime =
+            mime_for_download(&download(&png, Some("image/png")), Some("image/jpeg")).unwrap();
+        assert_eq!(mime.as_deref(), Some("image/jpeg"));
+        assert!(resolve_mime(&png, mime.as_deref()).is_err());
     }
 
     #[test]

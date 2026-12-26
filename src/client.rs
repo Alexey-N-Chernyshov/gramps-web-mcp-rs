@@ -33,6 +33,9 @@ pub enum Error {
     Parse(String),
     #[error("invalid input: {0}")]
     Validation(String),
+    /// A caller-supplied URL (not the Gramps Web API) could not be downloaded.
+    #[error("download failed: {0}")]
+    Download(String),
 }
 
 pub type Result<T> = std::result::Result<T, Error>;
@@ -59,10 +62,6 @@ impl GrampsClient {
             auth,
             max_media_bytes,
         }
-    }
-
-    pub fn http_client(&self) -> &reqwest::Client {
-        &self.http
     }
 
     pub fn max_media_bytes(&self) -> u64 {

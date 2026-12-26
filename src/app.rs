@@ -180,6 +180,7 @@ mod tests {
             mcp_allowed_origins: None,
             mcp_keep_alive: 300,
             mcp_max_media_bytes: 50 * 1024 * 1024,
+            mcp_media_url_allow_private: false,
             mcp_oauth_enabled: false,
             mcp_oauth_storage_path: "/tmp/unused-build-app-tests.json".to_string(),
             mcp_oauth_storage_key: None,

@@ -18,7 +18,6 @@ use crate::{
         event::CreateEventRequest, family::CreateFamilyRequest, person::CreatePersonRequest,
         place::CreatePlaceRequest, source::CreateSourceRequest, Handle,
     },
-    tools::get,
 };
 
 pub async fn create_person(client: &GrampsClient, req: CreatePersonRequest) -> Result<Handle> {
@@ -109,71 +108,19 @@ pub async fn create_media_from_path(
     path: &str,
     description: Option<&str>,
     mime: Option<&str>,
+    is_private: Option<bool>,
 ) -> Result<Handle> {
     let resp: serde_json::Value = client.post("/api/media/", &serde_json::Value::Null).await?;
     let handle = extract_handle(resp)?;
 
-    client
-        .put::<_, serde_json::Value>(
-            &format!("/api/media/{handle}"),
-            &serde_json::json!({
-                "handle": handle,
-                "path": path,
-                "desc": description.unwrap_or(""),
-                "mime": mime.unwrap_or(""),
-            }),
-        )
-        .await?;
-
-    Ok(handle)
-}
-
-/// Download a file from a URL and upload it to Gramps as a media object.
-///
-/// POST /api/media/ with raw bytes creates the record and stores the file, populating
-/// `path` and `checksum`. A follow-up GET+PUT is required to set description/mime without
-/// overwriting those fields (Gramps Web API does a full object replace on PUT).
-pub async fn create_media_from_url(
-    client: &GrampsClient,
-    url: &str,
-    description: Option<&str>,
-    mime: Option<&str>,
-) -> Result<Handle> {
-    let file_resp = client
-        .http_client()
-        .get(url)
-        .send()
-        .await
-        .map_err(crate::client::Error::Http)?;
-
-    let content_type = file_resp
-        .headers()
-        .get(reqwest::header::CONTENT_TYPE)
-        .and_then(|v| v.to_str().ok())
-        .map(|s| s.split(';').next().unwrap_or(s).trim().to_string());
-
-    let mime_type = mime
-        .map(str::to_string)
-        .or(content_type)
-        .unwrap_or_else(|| "application/octet-stream".to_string());
-
-    let bytes = file_resp
-        .bytes()
-        .await
-        .map_err(crate::client::Error::Http)?;
-
-    let resp: serde_json::Value = client
-        .post_bytes("/api/media/", bytes.to_vec(), &mime_type)
-        .await?;
-    let handle = extract_handle(resp)?;
-
-    // GET the full object so the PUT below doesn't overwrite path/checksum.
-    let mut body =
-        get::get_object_by_handle(client, "media", &handle, get::ReadOptions::full_object())
-            .await?;
-    body["mime"] = serde_json::json!(mime_type);
-    if let Some(desc) = description {
-        body["desc"] = serde_json::json!(desc);
+    let mut body = serde_json::json!({
+        "handle": handle,
+        "path": path,
+        "desc": description.unwrap_or(""),
+        "mime": mime.unwrap_or(""),
+    });
+    if let Some(private) = is_private {
+        body["private"] = serde_json::json!(private);
     }
     client
         .put::<_, serde_json::Value>(&format!("/api/media/{handle}"), &body)
