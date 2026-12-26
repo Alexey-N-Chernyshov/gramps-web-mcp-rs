@@ -27,6 +27,8 @@ See the wiki's [Alternatives](https://github.com/Alexey-N-Chernyshov/gramps-web-
 
 Gramps Web 26.10.0 or newer (gramps-web-api 3.23+).
 
+`update_*` tools detect a concurrent edit of the same record (`If-Match`) from gramps-web-api 3.26 on. Older servers are updated without that check.
+
 ## Get started
 
 - No Gramps Web yet → [wiki Quickstart](https://github.com/Alexey-N-Chernyshov/gramps-web-mcp-rs/wiki/Quickstart) (5 minutes, Docker).
