@@ -96,6 +96,13 @@ pub struct Config {
     pub mcp_oauth_storage_key: Option<SecretString>,
     #[serde(default)]
     pub mcp_oauth_public_url: Option<Url>,
+    /// Enables per-user identity on the HTTP transport without OAuth: the
+    /// Bearer token a client sends to `/mcp` is that user's own Gramps Web
+    /// sync token, exchanged for a short-lived JWT on demand (see
+    /// `sync_auth`). The server holds no Gramps credential of its own.
+    /// Off by default.
+    #[serde(default)]
+    pub mcp_sync_token_auth_enabled: bool,
 }
 
 impl Config {
@@ -129,13 +136,15 @@ impl Config {
             parse_allowed_origins(raw)?;
         }
 
-        // Exactly one of three auth methods: OAuth, a static access token, or
-        // username+password. `wants_password_login` counts intent (either
-        // field set), so a lone GRAMPS_USERNAME is still caught below as an
-        // incomplete password login rather than silently passing here.
+        // Exactly one of four auth methods: OAuth, per-user sync tokens, a
+        // static access token, or username+password. `wants_password_login`
+        // counts intent (either field set), so a lone GRAMPS_USERNAME is
+        // still caught below as an incomplete password login rather than
+        // silently passing here.
         let wants_password_login = self.gramps_username.is_some() || self.gramps_password.is_some();
         let methods_chosen = [
             self.mcp_oauth_enabled,
+            self.mcp_sync_token_auth_enabled,
             self.gramps_sync_token.is_some(),
             wants_password_login,
         ]
@@ -144,8 +153,8 @@ impl Config {
         .count();
         if methods_chosen != 1 {
             return Err(Error::Invalid(
-                "exactly one of MCP_OAUTH_ENABLED=true, GRAMPS_SYNC_TOKEN, or \
-                 GRAMPS_USERNAME+GRAMPS_PASSWORD is required"
+                "exactly one of MCP_OAUTH_ENABLED=true, MCP_SYNC_TOKEN_AUTH_ENABLED=true, \
+                 GRAMPS_SYNC_TOKEN, or GRAMPS_USERNAME+GRAMPS_PASSWORD is required"
                     .into(),
             ));
         }
@@ -164,6 +173,20 @@ impl Config {
             if public_url.scheme() != "https" {
                 return Err(Error::Invalid(
                     "MCP_OAUTH_PUBLIC_URL must be an https:// URL".into(),
+                ));
+            }
+        } else if self.mcp_sync_token_auth_enabled {
+            // The client's Bearer token *is* the Gramps identity here: there
+            // is no header to read it from over stdio, and a second, static
+            // Bearer token can't travel in the same header.
+            if self.mcp_transport != TransportMode::Http {
+                return Err(Error::Invalid(
+                    "MCP_SYNC_TOKEN_AUTH_ENABLED=true requires MCP_TRANSPORT=http".into(),
+                ));
+            }
+            if self.mcp_auth_token.is_some() {
+                return Err(Error::Invalid(
+                    "MCP_AUTH_TOKEN can't be combined with MCP_SYNC_TOKEN_AUTH_ENABLED=true".into(),
                 ));
             }
         } else if wants_password_login
@@ -246,6 +269,7 @@ mod tests {
             mcp_oauth_storage_path: default_oauth_storage_path(),
             mcp_oauth_storage_key: None,
             mcp_oauth_public_url: None,
+            mcp_sync_token_auth_enabled: false,
         }
     }
 
@@ -396,6 +420,62 @@ mod tests {
         };
         let err = config.validate().unwrap_err();
         assert!(matches!(err, Error::Invalid(_)));
+    }
+
+    fn sync_token_auth_config() -> Config {
+        Config {
+            mcp_transport: TransportMode::Http,
+            mcp_sync_token_auth_enabled: true,
+            ..base_config()
+        }
+    }
+
+    #[test]
+    fn validate_accepts_sync_token_auth_alone() {
+        assert!(sync_token_auth_config().validate().is_ok());
+    }
+
+    #[test]
+    fn validate_rejects_sync_token_auth_over_stdio() {
+        let config = Config {
+            mcp_transport: TransportMode::Stdio,
+            ..sync_token_auth_config()
+        };
+        let err = config.validate().unwrap_err();
+        assert!(matches!(err, Error::Invalid(_)));
+    }
+
+    #[test]
+    fn validate_rejects_sync_token_auth_combined_with_static_token() {
+        let config = Config {
+            mcp_auth_token: Some("tok".to_string().into()),
+            ..sync_token_auth_config()
+        };
+        let err = config.validate().unwrap_err();
+        assert!(matches!(err, Error::Invalid(_)));
+    }
+
+    #[test]
+    fn validate_rejects_sync_token_auth_combined_with_another_identity() {
+        let with_sync_token = Config {
+            gramps_sync_token: Some("token".to_string().into()),
+            ..sync_token_auth_config()
+        };
+        assert!(with_sync_token.validate().is_err());
+
+        let with_password_login = Config {
+            gramps_username: Some("svc".to_string()),
+            gramps_password: Some("pw".to_string().into()),
+            ..sync_token_auth_config()
+        };
+        assert!(with_password_login.validate().is_err());
+
+        let with_oauth = Config {
+            mcp_sync_token_auth_enabled: true,
+            mcp_transport: TransportMode::Http,
+            ..oauth_config()
+        };
+        assert!(with_oauth.validate().is_err());
     }
 
     #[test]

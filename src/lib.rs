@@ -21,4 +21,5 @@ pub mod http_auth;
 pub mod models;
 pub mod oauth;
 pub mod server;
+pub mod sync_auth;
 pub mod tools;

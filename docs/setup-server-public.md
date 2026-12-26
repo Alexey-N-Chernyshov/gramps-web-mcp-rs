@@ -10,10 +10,11 @@ Use HTTPS on the standard port 443 — some MCP clients won't accept any other p
 
 ## 1. Choose an auth mode
 
-Pick **one** — not both:
+Pick **one**:
 
 - **OAuth** — each person signs in with their own Gramps Web account; requires a stable HTTPS domain (`MCP_OAUTH_PUBLIC_URL` must be `https://`). No account to create here.
 - **Static token** — one shared Gramps Web service account for everyone. Create that account now: role Editor for normal use, Member for read-only (pair with `GRAMPS_READONLY=true`); never Owner or Admin — see [roles.md](roles.md).
+- **Sync token auth** — each person gives their MCP client a sync token of their own Gramps Web account (Settings → User settings → Account → Access tokens → Add sync device) as Bearer token. No account to create here, no login form: it also works for accounts that sign in to Gramps Web through OIDC.
 
 ## 2. Choose a layout
 
@@ -62,6 +63,14 @@ And, at the top level of the compose file: `volumes: { gramps_mcp_oauth: }`. Mou
     GRAMPS_PASSWORD: <password from step 1>
     MCP_AUTH_TOKEN: <openssl rand -hex 32>
 ```
+
+### Auth: sync token auth
+
+```yaml
+    MCP_SYNC_TOKEN_AUTH_ENABLED: "true"
+```
+
+Nothing else: the server holds no Gramps credential, see [security.md](security.md#sync-token-auth-details).
 
 **Client URL:** `https://gramps-mcp.example.com/mcp`
 
@@ -127,6 +136,10 @@ location = /.well-known/oauth-authorization-server/mcp {
 ### Auth: static token
 
 Works exactly as in [Own subdomain](#own-subdomain)'s static-token variant — add the same `GRAMPS_USERNAME`, `GRAMPS_PASSWORD`, and `MCP_AUTH_TOKEN`.
+
+### Auth: sync token auth
+
+Same as in [Own subdomain](#own-subdomain) too — add `MCP_SYNC_TOKEN_AUTH_ENABLED: "true"`, nothing else to route.
 
 **Client URL:** `https://gramps.example.com/mcp`
 

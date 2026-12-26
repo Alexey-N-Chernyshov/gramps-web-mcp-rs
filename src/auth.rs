@@ -23,6 +23,9 @@ use url::Url;
 pub enum Error {
     #[error("authentication failed: {0}")]
     Failed(String),
+    /// Gramps Web answered the token request with a non-success status.
+    #[error("authentication failed: status={status}: {body}")]
+    Status { status: u16, body: String },
     #[error("invalid token response: {0}")]
     InvalidResponse(String),
     #[error(transparent)]
@@ -34,7 +37,8 @@ pub type Result<T> = std::result::Result<T, Error>;
 /// Supplies a valid Gramps Web Bearer token for `GrampsClient` to use on every
 /// request. `AuthManager` (this file) authenticates once with a fixed
 /// username/password; `oauth::OAuthSession` (OAuth mode) resolves the token
-/// for whichever user is attached to the current request instead.
+/// for whichever user is attached to the current request instead, and
+/// `sync_auth` does the same with one `SyncTokenSource` per user.
 #[async_trait]
 pub trait TokenSource: Send + Sync {
     async fn get_token(&self) -> Result<String>;
@@ -82,7 +86,7 @@ async fn token_from_response(resp: reqwest::Response, what: &str) -> Result<Toke
         let status = resp.status().as_u16();
         let body = resp.text().await.unwrap_or_default();
         tracing::error!(status, %body, "{what} failed");
-        return Err(Error::Failed(format!("status={status}: {body}")));
+        return Err(Error::Status { status, body });
     }
 
     let raw = resp
@@ -318,6 +322,6 @@ mod tests {
         );
 
         let err = source.get_token().await.unwrap_err();
-        assert!(matches!(err, Error::Failed(_)));
+        assert!(matches!(err, Error::Status { status: 401, .. }));
     }
 }

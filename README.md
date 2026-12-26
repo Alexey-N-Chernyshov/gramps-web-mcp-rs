@@ -18,7 +18,7 @@ Built with three priorities: efficiency in every sense (small footprint, low tok
 - Apache-2.0 licensed.
 - Full CRUD for every Gramps object type (person, family, event, place, source, citation, repository, note, media, tag), plus merge for every type Gramps itself supports merging on.
 - Structured queries: GOQL expressions and Gramps' own native filter rules — not just free-text search.
-- Per-user OAuth 2.1 (Authorization Code + PKCE + Dynamic Client Registration) or a static bearer token, for the HTTP transport.
+- Per-user OAuth 2.1 (Authorization Code + PKCE + Dynamic Client Registration), per-user Gramps Web sync tokens, or a static bearer token, for the HTTP transport.
 - Read-only mode that exposes only read tools.
 
 See the wiki's [Alternatives](https://github.com/Alexey-N-Chernyshov/gramps-web-mcp-rs/wiki/Alternatives) page for how this compares to other options.

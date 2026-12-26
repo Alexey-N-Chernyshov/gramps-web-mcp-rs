@@ -21,7 +21,7 @@ use rmcp::transport::streamable_http_server::{
 use secrecy::ExposeSecret;
 use tower_http::cors::{AllowOrigin, CorsLayer};
 
-use crate::{app_error::AppError, config::Config, http_auth, oauth, server};
+use crate::{app_error::AppError, config::Config, http_auth, oauth, server, sync_auth};
 
 /// Builds the HTTP transport's full router: the MCP service nested at `/mcp` behind whichever
 /// auth mode `config` selects (per-user OAuth, a static bearer token, or none), `/health`, CORS
@@ -39,6 +39,7 @@ pub async fn build_app(config: Config) -> Result<axum::Router, AppError> {
     let oauth_storage_path = config.mcp_oauth_storage_path.clone();
     let oauth_storage_key = config.mcp_oauth_storage_key.clone();
     let oauth_public_url = config.mcp_oauth_public_url.clone();
+    let sync_token_auth_enabled = config.mcp_sync_token_auth_enabled;
     let gramps_api_url = config.gramps_api_url.clone();
     let max_media_bytes = config.mcp_max_media_bytes;
     let keep_alive = match config.mcp_keep_alive {
@@ -114,6 +115,22 @@ pub async fn build_app(config: Config) -> Result<axum::Router, AppError> {
                 oauth::identity_middleware,
             ))
             .merge(oauth::router(oauth_state))
+    } else if sync_token_auth_enabled {
+        tracing::info!(
+            "Sync token auth enabled — each request acts as the Gramps user whose sync token \
+             it carries as Bearer token"
+        );
+        let state = Arc::new(sync_auth::SyncAuthState::new(
+            gramps_api_url,
+            reqwest::Client::new(),
+            max_media_bytes,
+        ));
+        axum::Router::new()
+            .nest_service("/mcp", service)
+            .route_layer(axum::middleware::from_fn_with_state(
+                state,
+                sync_auth::identity_middleware,
+            ))
     } else {
         match auth_token {
             Some(token) => {
@@ -184,6 +201,7 @@ mod tests {
             mcp_oauth_storage_path: "/tmp/unused-build-app-tests.json".to_string(),
             mcp_oauth_storage_key: None,
             mcp_oauth_public_url: None,
+            mcp_sync_token_auth_enabled: false,
         }
     }
 
@@ -259,5 +277,30 @@ mod tests {
         assert_eq!(health_status(app).await, reqwest::StatusCode::OK);
 
         let _ = std::fs::remove_file(&store_path);
+    }
+
+    #[tokio::test]
+    async fn build_app_with_sync_token_auth_serves_health_and_guards_mcp() {
+        let config = Config {
+            gramps_username: None,
+            gramps_password: None,
+            mcp_sync_token_auth_enabled: true,
+            ..base_config()
+        };
+        let app = build_app(config).await.unwrap();
+        let base_url = spawn(app).await;
+        let http = reqwest::Client::new();
+
+        let resp = http.get(format!("{base_url}/health")).send().await.unwrap();
+        assert_eq!(resp.status(), reqwest::StatusCode::OK);
+
+        // No Bearer token: refused before anything is asked to Gramps Web.
+        let resp = http
+            .post(format!("{base_url}/mcp"))
+            .json(&serde_json::json!({}))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(resp.status(), reqwest::StatusCode::UNAUTHORIZED);
     }
 }

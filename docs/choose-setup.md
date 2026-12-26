@@ -18,16 +18,16 @@ This machine / a home server / a public host — it maps directly to the three a
 
 ## Who will use it?
 
-Just you → one shared Gramps Web service account and a static token is enough. Several people, each with their own Gramps Web account → use OAuth instead; each user's own [Gramps Web role](roles.md) applies automatically.
+Just you → one shared Gramps Web service account and a static token is enough. Several people, each with their own Gramps Web account → use OAuth or sync token auth instead; each user's own [Gramps Web role](roles.md) applies automatically.
 
 ## Modes
 
-| Mode                      | Reachable from             | Requirements                          | Auth                  | Limitation                                                                                                                                      | Guide                                                             |
-| ------------------------- | -------------------------- | ------------------------------------- | --------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------- |
-| Local (stdio)             | this machine only          | Docker on the client machine          | none                  | —                                                                                                                                               | [setup-local.md](setup-local.md)                                  |
-| LAN / VPN (HTTP)          | devices on your LAN or VPN | open port on your LAN/VPN             | none or static token  | —                                                                                                                                               | [setup-server-lan.md](setup-server-lan.md)                        |
-| Public — own subdomain    | anything on the internet   | domain + TLS                          | static token or OAuth | —                                                                                                                                               | [setup-server-public.md](setup-server-public.md#own-subdomain)    |
-| Public — shared host path | anything on the internet   | TLS (shared with Gramps Web's domain) | static token or OAuth | OAuth discovery documents are served at the host root (`/.well-known/oauth-*/<path>`), so the reverse proxy must route them to this server too. | [setup-server-public.md](setup-server-public.md#shared-host-path) |
+| Mode                      | Reachable from             | Requirements                          | Auth                                   | Limitation                                                                                                                                      | Guide                                                             |
+| ------------------------- | -------------------------- | ------------------------------------- | -------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------- |
+| Local (stdio)             | this machine only          | Docker on the client machine          | none                                   | —                                                                                                                                               | [setup-local.md](setup-local.md)                                  |
+| LAN / VPN (HTTP)          | devices on your LAN or VPN | open port on your LAN/VPN             | none, static token or sync token auth  | —                                                                                                                                               | [setup-server-lan.md](setup-server-lan.md)                        |
+| Public — own subdomain    | anything on the internet   | domain + TLS                          | static token, OAuth or sync token auth | —                                                                                                                                               | [setup-server-public.md](setup-server-public.md#own-subdomain)    |
+| Public — shared host path | anything on the internet   | TLS (shared with Gramps Web's domain) | static token, OAuth or sync token auth | OAuth discovery documents are served at the host root (`/.well-known/oauth-*/<path>`), so the reverse proxy must route them to this server too. | [setup-server-public.md](setup-server-public.md#shared-host-path) |
 
 ## Recommendations
 

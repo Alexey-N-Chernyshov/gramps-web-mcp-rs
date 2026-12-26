@@ -71,6 +71,7 @@ fn test_config_for(base_url: &str, readonly: bool) -> Config {
         mcp_oauth_storage_path: "/tmp/unused-mcp-harness-tests.json".to_string(),
         mcp_oauth_storage_key: None,
         mcp_oauth_public_url: None,
+        mcp_sync_token_auth_enabled: false,
     }
 }
 
