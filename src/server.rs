@@ -20,16 +20,17 @@ use crate::{
     auth::{AuthManager, SyncTokenSource},
     client::GrampsClient,
     config::Config,
-    tools::{create, delete, get, media, merge, query, search, update},
+    tools::{create, delete, get, integrity, media, merge, query, search, update},
 };
 use base64::Engine as _;
 use http::request::Parts;
 use params::{
-    CreateCitationInput, CreateEventInput, CreateFamilyInput, CreateMediaInput, CreateNoteInput,
-    CreatePersonInput, CreatePlaceInput, CreateRepositoryInput, CreateSourceInput, CreateTagInput,
-    DeleteObjectInput, GetMediaFileInput, GetObjectInput, HandleInput, HandlePairInput,
-    ListObjectsInput, MergeFamilyInput, MergeInput, MergePersonInput, ObjectTypeInput,
-    ProfileSection, QueryObjectInput, ReplaceMediaFileInput, SearchInput, UpdateInput,
+    ChangedSince, CheckIntegrityInput, CreateCitationInput, CreateEventInput, CreateFamilyInput,
+    CreateMediaInput, CreateNoteInput, CreatePersonInput, CreatePlaceInput, CreateRepositoryInput,
+    CreateSourceInput, CreateTagInput, DeleteObjectInput, GetMediaFileInput, GetObjectInput,
+    HandleInput, HandlePairInput, ListObjectsInput, MergeFamilyInput, MergeInput, MergePersonInput,
+    ObjectTypeInput, ProfileSection, QueryObjectInput, ReplaceMediaFileInput, SearchInput,
+    UpdateInput,
 };
 use rmcp::{
     handler::server::{
@@ -469,6 +470,59 @@ list_objects + `rules` when you need to combine multiple native Gramps rules.")]
         get::get_tree_info(&client)
             .await
             .map_or_else(api_err, ok_json)
+    }
+
+    #[tool(description = "\
+Check that the tree is sound, without changing anything: family links that are not mutual, \
+handles that point to nothing, a person twice in a family, duplicate families, sources and \
+media, empty or unused records. Returns counts per check, then findings with severity, the \
+objects involved and a suggested fix. Run it after a long editing session. `handles` and \
+`changed_since` narrow what is reported (`outside_scope` counts what they leave out), \
+`checks` what is read; `verify: true` adds Gramps Web's own genealogical checks (impossible \
+ages, marriage before birth, ...).")]
+    async fn check_integrity(
+        &self,
+        Parameters(CheckIntegrityInput {
+            handles,
+            changed_since,
+            checks,
+            limit,
+            verify,
+            verify_task_id,
+        }): Parameters<CheckIntegrityInput>,
+        context: RequestContext<RoleServer>,
+    ) -> Result<CallToolResult, McpError> {
+        let client = self.client_for(&context)?;
+        let changed_since = match changed_since {
+            None => None,
+            Some(ChangedSince::Seconds(seconds)) => Some(seconds),
+            Some(ChangedSince::Text(text)) => match integrity::parse_changed_since(&text) {
+                Ok(seconds) => Some(seconds),
+                Err(msg) => return Ok(CallToolResult::error(vec![ContentBlock::text(msg)])),
+            },
+        };
+        let opts = integrity::Options {
+            handles: handles.as_deref(),
+            changed_since,
+            checks: checks.as_deref(),
+            limit: limit.map(|n| n as usize),
+            verify: verify.unwrap_or(false),
+            verify_task_id: verify_task_id.as_deref(),
+            verify_wait: integrity::verify::Wait::default(),
+        };
+        match integrity::check_integrity(&client, opts).await {
+            // Serialized as is, not through `ok_json`: a `Value` would sort the keys and
+            // put the findings before the counts.
+            Ok(report) => Ok(CallToolResult::success(vec![ContentBlock::text(
+                serde_json::to_string_pretty(&report).unwrap_or_default(),
+            )])),
+            Err(e @ crate::client::Error::Validation(_)) => api_err(e),
+            Err(e) => api_err(format!(
+                "check_integrity could not finish reading the tree: {e}. Nothing was \
+                 changed (this tool only reads), and no findings are reported from a \
+                 partial read. Try again, or pass `checks` to read fewer object types."
+            )),
+        }
     }
 
     // ── Create ──────────────────────────────────────────────────────────────
@@ -1438,6 +1492,7 @@ mod tests {
             "get_rules_reference",
             "get_object",
             "list_objects",
+            "check_integrity",
             "delete_object",
         ] {
             assert!(

@@ -18,6 +18,7 @@ Verified against the `gramps-web-api` endpoints the tools call (`require_permiss
 | Tool group                                                 | Permission(s) required                                         | Minimum role                |
 | ---------------------------------------------------------- | -------------------------------------------------------------- | --------------------------- |
 | Read (search, get, query, timelines, relations, tree info) | none for public data; `ViewPrivate` to see private records too | Member (to read everything) |
+| Integrity check (`check_integrity`)                        | as Read; its `verify` option needs `ViewPrivate`               | Member                      |
 | Create                                                     | `AddObject`                                                    | Contributor                 |
 | Update                                                     | `EditObject`                                                   | Editor                      |
 | Delete                                                     | `DeleteObject`                                                 | Editor                      |
@@ -26,7 +27,7 @@ Verified against the `gramps-web-api` endpoints the tools call (`require_permiss
 
 ## Recommendations
 
-- Read-only use (`GRAMPS_READONLY=true`) → **Member**. Guest also works, but misses private records.
+- Read-only use (`GRAMPS_READONLY=true`) → **Member**. Guest also works, but misses private records: `check_integrity` then checks the public part of the tree only (a public event used only by a private person is reported as unused), and its `verify` option is refused.
 - Normal use (create/update/delete/merge) → **Editor**. It covers every write operation the tools perform; nothing here needs Owner or Admin.
 - Never use **Owner** or **Admin** for the MCP account — those add tree- and user-management rights the server never needs, and in static-token mode that power is shared by every client that holds the token.
 

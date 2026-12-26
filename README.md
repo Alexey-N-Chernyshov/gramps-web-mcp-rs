@@ -9,6 +9,7 @@ Connect your MCP client to your [Gramps Web](https://www.grampsweb.org/) family 
 - "Find everyone born in Ohio before 1900 whose death date is unknown."
 - "Add this family to the tree from the source I'm pasting, with a citation for each fact."
 - "Find likely duplicate people in the tree and merge the ones that match."
+- "Check that what you changed today left the tree consistent."
 - "Build a timeline of everything recorded about this person's life."
 
 ## Why this server
@@ -18,6 +19,7 @@ Built with three priorities: efficiency in every sense (small footprint, low tok
 - Apache-2.0 licensed.
 - Full CRUD for every Gramps object type (person, family, event, place, source, citation, repository, note, media, tag), plus merge for every type Gramps itself supports merging on.
 - Structured queries: GOQL expressions and Gramps' own native filter rules — not just free-text search.
+- A read-only integrity check (`check_integrity`): one-sided family links, handles that point to nothing, duplicates, empty and unused records — reported with a suggested fix, never repaired.
 - Per-user OAuth 2.1 (Authorization Code + PKCE + Dynamic Client Registration) or a static bearer token, for the HTTP transport.
 - Read-only mode that exposes only read tools.
 

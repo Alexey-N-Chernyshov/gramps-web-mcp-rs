@@ -15,6 +15,7 @@
 pub mod create;
 pub mod delete;
 pub mod get;
+pub mod integrity;
 pub mod media;
 pub mod merge;
 pub mod query;
