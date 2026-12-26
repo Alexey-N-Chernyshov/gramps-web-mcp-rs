@@ -76,6 +76,33 @@ async fn list_tools_returns_all_tools_with_valid_descriptions_and_schemas() {
     );
 }
 
+/// Every tool definition (name, description, input schema) is sent to the model in each
+/// conversation, so its size is a running cost. Run with `--nocapture` to print the size of
+/// each definition and of the whole `tools/list` result, as serialized on the wire.
+#[tokio::test]
+async fn tool_definitions_stay_small() {
+    const MAX_TOOL_CHARS: usize = 4000;
+
+    let harness = McpHarness::new(test_config(false)).await;
+    let tools = harness.list_tools().await;
+
+    let total = serde_json::to_string(&json!({ "tools": tools }))
+        .unwrap()
+        .chars()
+        .count();
+    println!("tools/list result: {total} characters");
+    for tool in &tools {
+        let size = serde_json::to_string(tool).unwrap().chars().count();
+        println!("{size:>6}  {}", tool.name);
+        assert!(
+            size <= MAX_TOOL_CHARS,
+            "tool {:?} is {size} characters, over the {MAX_TOOL_CHARS} budget — shorten its \
+             description or field descriptions",
+            tool.name
+        );
+    }
+}
+
 #[tokio::test]
 async fn readonly_mode_hides_write_tools() {
     let harness = McpHarness::new(test_config(true)).await;
@@ -181,6 +208,82 @@ async fn replace_media_file_rejects_invalid_base64() {
             .await,
     );
     assert!(error.contains("base64"), "got: {error}");
+}
+
+/// `date` took `[day, month, year]` or `null` before it also took an object. Both stay valid
+/// in the published schema, for a client that validates its calls against it.
+#[tokio::test]
+async fn date_schema_still_allows_the_triple_and_null() {
+    let harness = McpHarness::new(test_config(false)).await;
+
+    let mut seen = Vec::new();
+    for tool in harness.list_tools().await {
+        let tool = serde_json::to_value(&tool).unwrap();
+        let date = &tool["inputSchema"]["properties"]["date"];
+        if date.is_null() {
+            continue;
+        }
+        assert_eq!(
+            date["anyOf"][0],
+            json!({
+                "type": ["array", "null"],
+                "items": {"type": "integer"},
+                "minItems": 3,
+                "maxItems": 3,
+            }),
+            "{}",
+            tool["name"]
+        );
+        assert_eq!(
+            date["anyOf"][1]["type"],
+            json!("object"),
+            "{}",
+            tool["name"]
+        );
+        seen.push(tool["name"].clone());
+    }
+    assert!(seen.contains(&json!("create_event")), "got: {seen:?}");
+}
+
+#[tokio::test]
+async fn create_event_rejects_a_malformed_date_naming_what_is_wrong() {
+    let harness = McpHarness::new(test_config(false)).await;
+
+    // A misspelt field must not be dropped silently: the date would be stored without it.
+    let error = expect_error_text(
+        harness
+            .call(
+                "create_event",
+                json!({"event_type": "Birth", "date": {"year": 8, "calender": "french_republican"}}),
+            )
+            .await,
+    );
+    assert!(error.contains("calender"), "got: {error}");
+
+    let error = expect_error_text(
+        harness
+            .call(
+                "create_event",
+                json!({"event_type": "Birth", "date": {"year": 1850, "modifier": "circa"}}),
+            )
+            .await,
+    );
+    assert!(error.contains("circa"), "got: {error}");
+    assert!(
+        error.contains("about"),
+        "should list the valid values: {error}"
+    );
+
+    // Checked by this server, before any request to Gramps Web.
+    let error = expect_error_text(
+        harness
+            .call(
+                "create_event",
+                json!({"event_type": "Birth", "date": [31, 4, 1850]}),
+            )
+            .await,
+    );
+    assert!(error.contains("day 31"), "got: {error}");
 }
 
 #[tokio::test]

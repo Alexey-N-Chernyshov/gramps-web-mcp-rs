@@ -38,4 +38,6 @@ pub struct GrampsDate {
     pub sortval: Option<i64>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub newyear: Option<i32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub calendar: Option<i32>,
 }

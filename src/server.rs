@@ -20,7 +20,7 @@ use crate::{
     auth::{AuthManager, SyncTokenSource},
     client::GrampsClient,
     config::Config,
-    tools::{create, delete, get, media, merge, query, search, update},
+    tools::{create, date, delete, get, media, merge, query, search, update},
 };
 use base64::Engine as _;
 use http::request::Parts;
@@ -559,18 +559,11 @@ list_objects + `rules` when you need to combine multiple native Gramps rules.")]
         context: RequestContext<RoleServer>,
     ) -> Result<CallToolResult, McpError> {
         let client = self.client_for(&context)?;
-        use crate::models::{event::CreateEventRequest, GrampsDate};
+        use crate::models::event::CreateEventRequest;
 
-        let date = if let Some([d, m, y]) = date {
-            Some(GrampsDate {
-                dateval: Some(serde_json::json!([d, m, y, false])),
-                ..Default::default()
-            })
-        } else {
-            date_text.map(|text| GrampsDate {
-                text: Some(text),
-                ..Default::default()
-            })
+        let date = match date::resolve(date, date_text) {
+            Ok(date) => date,
+            Err(e) => return api_err(e),
         };
 
         let req = CreateEventRequest {

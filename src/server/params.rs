@@ -15,6 +15,8 @@
 use schemars::JsonSchema;
 use serde::Deserialize;
 
+use crate::tools::date::DateParam;
+
 #[derive(JsonSchema, Clone, Copy, Debug, strum::IntoStaticStr)]
 #[serde(rename_all = "lowercase")]
 #[strum(serialize_all = "lowercase")]
@@ -251,11 +253,13 @@ pub struct CreateFamilyInput {
 pub struct CreateEventInput {
     pub event_type: String,
     pub description: Option<String>,
-    /// Structured date as [day, month, year]. Use 0 for unknown parts, e.g. [0, 0, 1867] for
-    /// year-only, [7, 11, 1867] for 7 November 1867. Preferred over date_text — enables sorting
-    /// and filtering.
-    pub date: Option<[i32; 3]>,
-    /// Free-text date for approximate or unparsable dates, e.g. "circa 1850". Ignored if date
+    /// [day, month, year], 0 for unknown, or an object, e.g. {"year": 1850, "modifier":
+    /// "about", "quality": "estimated"}, {"year": 1848, "modifier": "range", "end_year": 1852}.
+    /// French Republican: month 1-13.
+    #[serde(default)]
+    #[schemars(with = "DateParam")]
+    pub date: Option<DateParam>,
+    /// Free-text date that fits no structure; cannot be sorted or filtered. Ignored if date
     /// is provided.
     pub date_text: Option<String>,
     pub place_handle: Option<String>,
