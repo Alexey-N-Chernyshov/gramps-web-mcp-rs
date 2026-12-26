@@ -20,7 +20,7 @@ use crate::{
     auth::{AuthManager, SyncTokenSource},
     client::GrampsClient,
     config::Config,
-    tools::{create, date, delete, get, media, merge, query, search, update},
+    tools::{create, delete, get, media, merge, query, search, update},
 };
 use base64::Engine as _;
 use http::request::Parts;
@@ -160,6 +160,13 @@ const WRITE_TOOLS: &[&str] = &[
 fn ok_json(v: serde_json::Value) -> Result<CallToolResult, McpError> {
     let text = serde_json::to_string_pretty(&v).unwrap_or_default();
     Ok(CallToolResult::success(vec![ContentBlock::text(text)]))
+}
+
+/// The reply of a create tool.
+fn created(object_type: &str, handle: String) -> Result<CallToolResult, McpError> {
+    Ok(CallToolResult::success(vec![ContentBlock::text(format!(
+        "Created {object_type} with handle: {handle}"
+    ))]))
 }
 
 fn api_err(e: impl std::fmt::Display) -> Result<CallToolResult, McpError> {
@@ -478,166 +485,81 @@ list_objects + `rules` when you need to combine multiple native Gramps rules.")]
     )]
     async fn create_person(
         &self,
-        Parameters(CreatePersonInput {
-            first_name,
-            surname,
-            gender,
-        }): Parameters<CreatePersonInput>,
+        Parameters(input): Parameters<CreatePersonInput>,
         context: RequestContext<RoleServer>,
     ) -> Result<CallToolResult, McpError> {
         let client = self.client_for(&context)?;
-        use crate::models::person::{CreatePersonRequest, PersonName, Surname};
-
-        let surname_list = surname
-            .map(|s| {
-                vec![Surname {
-                    surname: Some(s),
-                    ..Default::default()
-                }]
-            })
-            .unwrap_or_default();
-
-        let primary_name = Some(PersonName {
-            first_name,
-            surname_list,
-            name_type: Some("Birth Name".into()),
-            ..Default::default()
-        });
-
-        let req = CreatePersonRequest {
-            primary_name,
-            gender,
-            ..Default::default()
+        let req = match create::person_request(&client, input.into()).await {
+            Ok(req) => req,
+            Err(e) => return api_err(e),
         };
-
         create::create_person(&client, req)
             .await
-            .map_or_else(api_err, |handle| {
-                Ok(CallToolResult::success(vec![ContentBlock::text(format!(
-                    "Created person with handle: {handle}"
-                ))]))
-            })
+            .map_or_else(api_err, |handle| created("person", handle))
     }
 
     #[tool(description = "Create a new family linking father and/or mother by their handles")]
     async fn create_family(
         &self,
-        Parameters(CreateFamilyInput {
-            father_handle,
-            mother_handle,
-        }): Parameters<CreateFamilyInput>,
+        Parameters(input): Parameters<CreateFamilyInput>,
         context: RequestContext<RoleServer>,
     ) -> Result<CallToolResult, McpError> {
         let client = self.client_for(&context)?;
-        use crate::models::family::CreateFamilyRequest;
-
-        let req = CreateFamilyRequest {
-            father_handle,
-            mother_handle,
-            ..Default::default()
+        let req = match create::family_request(&client, input.into()).await {
+            Ok(req) => req,
+            Err(e) => return api_err(e),
         };
-
         create::create_family(&client, req)
             .await
-            .map_or_else(api_err, |handle| {
-                Ok(CallToolResult::success(vec![ContentBlock::text(format!(
-                    "Created family with handle: {handle}"
-                ))]))
-            })
+            .map_or_else(api_err, |handle| created("family", handle))
     }
 
     #[tool(description = "Create a new event (birth, death, marriage, etc.)")]
     async fn create_event(
         &self,
-        Parameters(CreateEventInput {
-            event_type,
-            description,
-            date,
-            date_text,
-            place_handle,
-        }): Parameters<CreateEventInput>,
+        Parameters(input): Parameters<CreateEventInput>,
         context: RequestContext<RoleServer>,
     ) -> Result<CallToolResult, McpError> {
         let client = self.client_for(&context)?;
-        use crate::models::event::CreateEventRequest;
-
-        let date = match date::resolve(date, date_text) {
-            Ok(date) => date,
+        let req = match create::build_event(input.into()) {
+            Ok(req) => req,
             Err(e) => return api_err(e),
         };
-
-        let req = CreateEventRequest {
-            event_type: Some(serde_json::json!(event_type)),
-            description,
-            date,
-            place: place_handle,
-            ..Default::default()
-        };
-
         create::create_event(&client, req)
             .await
-            .map_or_else(api_err, |handle| {
-                Ok(CallToolResult::success(vec![ContentBlock::text(format!(
-                    "Created event with handle: {handle}"
-                ))]))
-            })
+            .map_or_else(api_err, |handle| created("event", handle))
     }
 
     #[tool(description = "Create a new place record")]
     async fn create_place(
         &self,
-        Parameters(CreatePlaceInput { title, place_type }): Parameters<CreatePlaceInput>,
+        Parameters(input): Parameters<CreatePlaceInput>,
         context: RequestContext<RoleServer>,
     ) -> Result<CallToolResult, McpError> {
         let client = self.client_for(&context)?;
-        use crate::models::place::{CreatePlaceRequest, PlaceName};
-
-        let req = CreatePlaceRequest {
-            title: Some(title.clone()),
-            name: Some(PlaceName {
-                value: Some(title),
-                ..Default::default()
-            }),
-            place_type: place_type.map(|t| serde_json::json!(t)),
-            ..Default::default()
+        let req = match create::build_place(input.into()) {
+            Ok(req) => req,
+            Err(e) => return api_err(e),
         };
-
         create::create_place(&client, req)
             .await
-            .map_or_else(api_err, |handle| {
-                Ok(CallToolResult::success(vec![ContentBlock::text(format!(
-                    "Created place with handle: {handle}"
-                ))]))
-            })
+            .map_or_else(api_err, |handle| created("place", handle))
     }
 
     #[tool(description = "Create a new source record")]
     async fn create_source(
         &self,
-        Parameters(CreateSourceInput {
-            title,
-            author,
-            pubinfo,
-        }): Parameters<CreateSourceInput>,
+        Parameters(input): Parameters<CreateSourceInput>,
         context: RequestContext<RoleServer>,
     ) -> Result<CallToolResult, McpError> {
         let client = self.client_for(&context)?;
-        use crate::models::source::CreateSourceRequest;
-
-        let req = CreateSourceRequest {
-            title: Some(title),
-            author,
-            pubinfo,
-            ..Default::default()
+        let req = match create::build_source(input.into()) {
+            Ok(req) => req,
+            Err(e) => return api_err(e),
         };
-
         create::create_source(&client, req)
             .await
-            .map_or_else(api_err, |handle| {
-                Ok(CallToolResult::success(vec![ContentBlock::text(format!(
-                    "Created source with handle: {handle}"
-                ))]))
-            })
+            .map_or_else(api_err, |handle| created("source", handle))
     }
 
     #[tool(description = "Create a new tag with a name, optional color (hex) and priority")]
@@ -663,20 +585,17 @@ list_objects + `rules` when you need to combine multiple native Gramps rules.")]
     #[tool(description = "Create a new citation linking a source by handle")]
     async fn create_citation(
         &self,
-        Parameters(CreateCitationInput {
-            source_handle,
-            page,
-        }): Parameters<CreateCitationInput>,
+        Parameters(input): Parameters<CreateCitationInput>,
         context: RequestContext<RoleServer>,
     ) -> Result<CallToolResult, McpError> {
         let client = self.client_for(&context)?;
-        create::create_citation(&client, &source_handle, page.as_deref())
+        let body = match create::build_citation(input.into()) {
+            Ok(body) => body,
+            Err(e) => return api_err(e),
+        };
+        create::create_citation(&client, &body)
             .await
-            .map_or_else(api_err, |handle| {
-                Ok(CallToolResult::success(vec![ContentBlock::text(format!(
-                    "Created citation with handle: {handle}"
-                ))]))
-            })
+            .map_or_else(api_err, |handle| created("citation", handle))
     }
 
     #[tool(description = "Create a new repository record")]
@@ -698,17 +617,17 @@ list_objects + `rules` when you need to combine multiple native Gramps rules.")]
     #[tool(description = "Create a text note")]
     async fn create_note(
         &self,
-        Parameters(CreateNoteInput { text, note_type }): Parameters<CreateNoteInput>,
+        Parameters(input): Parameters<CreateNoteInput>,
         context: RequestContext<RoleServer>,
     ) -> Result<CallToolResult, McpError> {
         let client = self.client_for(&context)?;
-        create::create_note(&client, &text, note_type.as_deref())
+        let body = match create::build_note(input.into()) {
+            Ok(body) => body,
+            Err(e) => return api_err(e),
+        };
+        create::create_note(&client, &body)
             .await
-            .map_or_else(api_err, |handle| {
-                Ok(CallToolResult::success(vec![ContentBlock::text(format!(
-                    "Created note with handle: {handle}"
-                ))]))
-            })
+            .map_or_else(api_err, |handle| created("note", handle))
     }
 
     #[tool(description = "\

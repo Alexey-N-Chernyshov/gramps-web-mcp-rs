@@ -38,5 +38,10 @@ pub struct CreatePlaceRequest {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub long: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
+    pub code: Option<String>,
+    /// The places this one is part of.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub placeref_list: Option<Vec<serde_json::Value>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub note_list: Option<Vec<Handle>>,
 }

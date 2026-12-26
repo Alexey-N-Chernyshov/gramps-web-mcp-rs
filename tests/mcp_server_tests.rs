@@ -286,6 +286,58 @@ async fn create_event_rejects_a_malformed_date_naming_what_is_wrong() {
     assert!(error.contains("day 31"), "got: {error}");
 }
 
+/// With nothing listening at the API URL, an error that is not a network error was raised
+/// by this server before any request.
+#[tokio::test]
+async fn create_tools_reject_invalid_input_before_any_request() {
+    let harness = McpHarness::new(test_config(false)).await;
+
+    for (tool, args, needle) in [
+        (
+            "create_family",
+            json!({"father_handle": "P1", "mother_handle": "P1"}),
+            "as father and as mother",
+        ),
+        (
+            "create_place",
+            json!({"title": "Rouen", "latitude": 94.4, "longitude": 1.1}),
+            "latitude 94.4",
+        ),
+        (
+            "create_citation",
+            json!({"source_handle": "S1", "confidence": 9}),
+            "confidence 9",
+        ),
+        (
+            "create_citation",
+            json!({"source_handle": "S1", "date": {"year": 1848, "modifier": "span"}}),
+            "end_year",
+        ),
+        (
+            "create_source",
+            json!({"title": "Register", "call_number": "5 Mi 123"}),
+            "repository_handle",
+        ),
+        (
+            "create_person",
+            json!({"surname_prefix": "de"}),
+            "surname_prefix",
+        ),
+        (
+            "create_note",
+            json!({"text": "To check", "tag_handles": [""]}),
+            "tag_handles",
+        ),
+    ] {
+        let error = expect_error_text(harness.call(tool, args).await);
+        assert!(error.contains(needle), "{tool}: got: {error}");
+        assert!(
+            error.contains("Nothing was created"),
+            "{tool}: got: {error}"
+        );
+    }
+}
+
 #[tokio::test]
 async fn unknown_tool_name_returns_a_clear_error() {
     // `ToolRouter::call` reports an unknown (or readonly-disabled) tool name as

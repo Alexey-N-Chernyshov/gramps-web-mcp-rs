@@ -431,3 +431,149 @@ async fn event_with_an_invalid_date_is_not_created() {
     );
     assert_eq!(events, json!([]), "no event should have been written");
 }
+
+#[tokio::test]
+async fn event_citations_and_notes_round_trip() {
+    let fixture = TestFixture::new().await;
+    let harness =
+        McpHarness::connect(&fixture.base_url, &fixture.username, common::TEST_PASS).await;
+
+    let source = expect_created_handle(
+        harness
+            .call("create_source", json!({"title": "Parish register"}))
+            .await,
+    );
+    let citation = expect_created_handle(
+        harness
+            .call("create_citation", json!({"source_handle": source}))
+            .await,
+    );
+    let note = expect_created_handle(
+        harness
+            .call(
+                "create_note",
+                json!({"text": "Margin: legitimated in 1852"}),
+            )
+            .await,
+    );
+
+    let event = create_and_read_event(
+        &harness,
+        json!({
+            "event_type": "Baptism",
+            "citation_handles": [citation],
+            "note_handles": [note],
+        }),
+    )
+    .await;
+    assert_eq!(event["citation_list"], json!([citation]));
+    assert_eq!(event["note_list"], json!([note]));
+}
+
+#[tokio::test]
+async fn place_optional_fields_round_trip() {
+    let fixture = TestFixture::new().await;
+    let harness =
+        McpHarness::connect(&fixture.base_url, &fixture.username, common::TEST_PASS).await;
+
+    let region = expect_created_handle(
+        harness
+            .call(
+                "create_place",
+                // Whole degrees: written without a decimal point, still read as numbers.
+                json!({"title": "Normandy", "place_type": "Region", "latitude": 49, "longitude": -1}),
+            )
+            .await,
+    );
+    let town = expect_created_handle(
+        harness
+            .call(
+                "create_place",
+                json!({
+                    "title": "Rouen",
+                    "place_type": "City",
+                    "latitude": 49.4431,
+                    "longitude": 1.0993,
+                    "enclosed_by": region,
+                    "code": "76000",
+                }),
+            )
+            .await,
+    );
+
+    let read = |handle: String| {
+        let harness = &harness;
+        async move {
+            expect_ok(
+                harness
+                    .call(
+                        "get_object",
+                        json!({
+                            "object_type": "place",
+                            "handle": handle,
+                            "strip": false,
+                            "profile": ["self"],
+                        }),
+                    )
+                    .await,
+            )
+        }
+    };
+
+    let town = read(town).await;
+    assert_eq!(town["lat"], json!("49.4431"));
+    assert_eq!(town["long"], json!("1.0993"));
+    assert_eq!(town["code"], json!("76000"));
+    assert_eq!(
+        town["placeref_list"][0]["ref"].as_str(),
+        Some(region.as_str())
+    );
+    // The profile holds what Gramps itself made of them.
+    assert_eq!(town["profile"]["lat"], json!(49.4431));
+    assert_eq!(town["profile"]["long"], json!(1.0993));
+    assert_eq!(
+        town["profile"]["parent_places"][0]["name"],
+        json!("Normandy")
+    );
+
+    let region = read(region).await;
+    assert_eq!(region["lat"], json!("49"));
+    assert_eq!(region["long"], json!("-1"));
+    assert_eq!(region["profile"]["lat"], json!(49.0));
+    assert_eq!(region["profile"]["long"], json!(-1.0));
+    assert_eq!(region["placeref_list"], json!([]));
+}
+
+/// Gramps Web stores any text as a coordinate; the tool checks the range first.
+#[tokio::test]
+async fn place_with_invalid_coordinates_is_not_created() {
+    let fixture = TestFixture::new().await;
+    let harness =
+        McpHarness::connect(&fixture.base_url, &fixture.username, common::TEST_PASS).await;
+
+    for (args, needle) in [
+        (
+            json!({"title": "Rouen", "latitude": 1.0993, "longitude": 494.431}),
+            "longitude 494.431",
+        ),
+        (
+            json!({"title": "Rouen", "latitude": 94.431, "longitude": 1.0993}),
+            "latitude 94.431",
+        ),
+        (
+            json!({"title": "Rouen", "latitude": 49.4431}),
+            "go together",
+        ),
+    ] {
+        let error = expect_error_text(harness.call("create_place", args).await);
+        assert!(error.contains(needle), "got: {error}");
+        assert!(error.contains("Nothing was created"), "got: {error}");
+    }
+
+    let places = expect_ok(
+        harness
+            .call("list_objects", json!({"object_type": "place"}))
+            .await,
+    );
+    assert_eq!(places, json!([]), "no place should have been written");
+}
