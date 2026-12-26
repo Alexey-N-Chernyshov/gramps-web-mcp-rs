@@ -530,35 +530,35 @@ pub async fn family_request(
     build_family(spec, &event_types)
 }
 
-pub async fn create_person(client: &GrampsClient, req: CreatePersonRequest) -> Result<Handle> {
+pub async fn create_person(client: &GrampsClient, req: CreatePersonRequest) -> Result<Created> {
     let resp: serde_json::Value = client.post("/api/people/", &req).await?;
-    extract_handle(resp)
+    extract_created(resp)
 }
 
-pub async fn create_family(client: &GrampsClient, req: CreateFamilyRequest) -> Result<Handle> {
+pub async fn create_family(client: &GrampsClient, req: CreateFamilyRequest) -> Result<Created> {
     let resp: serde_json::Value = client.post("/api/families/", &req).await?;
-    extract_handle(resp)
+    extract_created(resp)
 }
 
-pub async fn create_event(client: &GrampsClient, req: CreateEventRequest) -> Result<Handle> {
+pub async fn create_event(client: &GrampsClient, req: CreateEventRequest) -> Result<Created> {
     let resp: serde_json::Value = client.post("/api/events/", &req).await?;
-    extract_handle(resp)
+    extract_created(resp)
 }
 
-pub async fn create_place(client: &GrampsClient, req: CreatePlaceRequest) -> Result<Handle> {
+pub async fn create_place(client: &GrampsClient, req: CreatePlaceRequest) -> Result<Created> {
     let resp: serde_json::Value = client.post("/api/places/", &req).await?;
-    extract_handle(resp)
+    extract_created(resp)
 }
 
-pub async fn create_source(client: &GrampsClient, req: CreateSourceRequest) -> Result<Handle> {
+pub async fn create_source(client: &GrampsClient, req: CreateSourceRequest) -> Result<Created> {
     let resp: serde_json::Value = client.post("/api/sources/", &req).await?;
-    extract_handle(resp)
+    extract_created(resp)
 }
 
 /// `body` comes from [`build_note`].
-pub async fn create_note(client: &GrampsClient, body: &serde_json::Value) -> Result<Handle> {
+pub async fn create_note(client: &GrampsClient, body: &serde_json::Value) -> Result<Created> {
     let resp: serde_json::Value = client.post("/api/notes/", body).await?;
-    extract_handle(resp)
+    extract_created(resp)
 }
 
 pub async fn create_tag(
@@ -566,33 +566,33 @@ pub async fn create_tag(
     name: &str,
     color: Option<&str>,
     priority: Option<i32>,
-) -> Result<Handle> {
+) -> Result<Created> {
     let body = serde_json::json!({
         "name": name,
         "color": color.unwrap_or("#000000"),
         "priority": priority.unwrap_or(0),
     });
     let resp: serde_json::Value = client.post("/api/tags/", &body).await?;
-    extract_handle(resp)
+    extract_created(resp)
 }
 
 /// `body` comes from [`build_citation`].
-pub async fn create_citation(client: &GrampsClient, body: &serde_json::Value) -> Result<Handle> {
+pub async fn create_citation(client: &GrampsClient, body: &serde_json::Value) -> Result<Created> {
     let resp: serde_json::Value = client.post("/api/citations/", body).await?;
-    extract_handle(resp)
+    extract_created(resp)
 }
 
 pub async fn create_repository(
     client: &GrampsClient,
     name: &str,
     repo_type: Option<&str>,
-) -> Result<Handle> {
+) -> Result<Created> {
     let body = serde_json::json!({
         "name": name,
         "type": repo_type.unwrap_or("Unknown"),
     });
     let resp: serde_json::Value = client.post("/api/repositories/", &body).await?;
-    extract_handle(resp)
+    extract_created(resp)
 }
 
 /// Create a media record from a server-side file path (metadata only).
@@ -604,9 +604,10 @@ pub async fn create_media_from_path(
     path: &str,
     description: Option<&str>,
     mime: Option<&str>,
-) -> Result<Handle> {
+) -> Result<Created> {
     let resp: serde_json::Value = client.post("/api/media/", &serde_json::Value::Null).await?;
-    let handle = extract_handle(resp)?;
+    let created = extract_created(resp)?;
+    let handle = &created.handle;
 
     client
         .put::<_, serde_json::Value>(
@@ -620,7 +621,7 @@ pub async fn create_media_from_path(
         )
         .await?;
 
-    Ok(handle)
+    Ok(created)
 }
 
 /// Download a file from a URL and upload it to Gramps as a media object.
@@ -633,7 +634,7 @@ pub async fn create_media_from_url(
     url: &str,
     description: Option<&str>,
     mime: Option<&str>,
-) -> Result<Handle> {
+) -> Result<Created> {
     let file_resp = client
         .http_client()
         .get(url)
@@ -660,12 +661,12 @@ pub async fn create_media_from_url(
     let resp: serde_json::Value = client
         .post_bytes("/api/media/", bytes.to_vec(), &mime_type)
         .await?;
-    let handle = extract_handle(resp)?;
+    let created = extract_created(resp)?;
+    let handle = &created.handle;
 
     // GET the full object so the PUT below doesn't overwrite path/checksum.
     let mut body =
-        get::get_object_by_handle(client, "media", &handle, get::ReadOptions::full_object())
-            .await?;
+        get::get_object_by_handle(client, "media", handle, get::ReadOptions::full_object()).await?;
     body["mime"] = serde_json::json!(mime_type);
     if let Some(desc) = description {
         body["desc"] = serde_json::json!(desc);
@@ -674,10 +675,21 @@ pub async fn create_media_from_url(
         .put::<_, serde_json::Value>(&format!("/api/media/{handle}"), &body)
         .await?;
 
-    Ok(handle)
+    Ok(created)
 }
 
-pub(crate) fn extract_handle(resp: serde_json::Value) -> Result<Handle> {
+/// What a create call reports about the new record.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Created {
+    pub handle: Handle,
+    /// `None` for a tag: tags have no Gramps ID.
+    pub gramps_id: Option<String>,
+}
+
+/// Reads the new record out of the transaction Gramps Web answers a create with. Each
+/// entry carries the whole object as `new`, so the Gramps ID comes with the handle, at no
+/// extra request.
+pub(crate) fn extract_created(resp: serde_json::Value) -> Result<Created> {
     let obj = if let Some(arr) = resp.as_array() {
         // The newly created object has "old": null; updates have "old": {...}
         arr.iter()
@@ -688,10 +700,16 @@ pub(crate) fn extract_handle(resp: serde_json::Value) -> Result<Handle> {
     } else {
         resp
     };
-    obj["handle"]
+    let handle = obj["handle"]
         .as_str()
         .map(str::to_string)
-        .ok_or_else(|| ClientError::Parse(format!("no handle in response: {obj}")))
+        .ok_or_else(|| ClientError::Parse(format!("no handle in response: {obj}")))?;
+    let gramps_id = obj["new"]["gramps_id"]
+        .as_str()
+        .or_else(|| obj["gramps_id"].as_str())
+        .filter(|id| !id.is_empty())
+        .map(str::to_string);
+    Ok(Created { handle, gramps_id })
 }
 
 #[cfg(test)]
@@ -1198,37 +1216,72 @@ mod tests {
     }
 
     #[test]
-    fn extract_handle_present() {
+    fn extract_created_present() {
         let json = serde_json::json!({ "handle": "ABC123", "gramps_id": "I0001" });
-        assert_eq!(extract_handle(json).unwrap(), "ABC123");
+        assert_eq!(extract_created(json).unwrap().handle, "ABC123");
     }
 
     #[test]
-    fn extract_handle_from_array() {
+    fn extract_created_from_array() {
         let json = serde_json::json!([{ "handle": "ABC123", "type": "add", "old": null }]);
-        assert_eq!(extract_handle(json).unwrap(), "ABC123");
+        assert_eq!(extract_created(json).unwrap().handle, "ABC123");
     }
 
     #[test]
-    fn extract_handle_prefers_new_object_over_updates() {
+    fn extract_created_prefers_new_object_over_updates() {
         let json = serde_json::json!([
             { "handle": "PARENT", "type": "modify", "old": { "handle": "PARENT" } },
             { "handle": "CHILD", "type": "add", "old": null }
         ]);
-        assert_eq!(extract_handle(json).unwrap(), "CHILD");
+        assert_eq!(extract_created(json).unwrap().handle, "CHILD");
     }
 
     #[test]
-    fn extract_handle_missing_returns_parse_error() {
+    fn extract_created_reads_the_gramps_id_of_the_new_object() {
+        // A family created with a child: the child is modified in the same transaction.
+        let json = serde_json::json!([
+            {
+                "handle": "CHILD",
+                "type": "modify",
+                "old": { "handle": "CHILD", "gramps_id": "I0007" },
+                "new": { "handle": "CHILD", "gramps_id": "I0007" }
+            },
+            {
+                "handle": "FAMILY",
+                "type": "add",
+                "old": null,
+                "new": { "handle": "FAMILY", "gramps_id": "F0003" }
+            }
+        ]);
+        assert_eq!(
+            extract_created(json).unwrap(),
+            Created {
+                handle: "FAMILY".into(),
+                gramps_id: Some("F0003".into()),
+            }
+        );
+    }
+
+    #[test]
+    fn extract_created_without_gramps_id_is_none() {
+        // Tags have no Gramps ID.
+        let json = serde_json::json!([
+            { "handle": "TAG", "type": "add", "old": null, "new": { "handle": "TAG", "name": "todo" } }
+        ]);
+        assert_eq!(extract_created(json).unwrap().gramps_id, None);
+    }
+
+    #[test]
+    fn extract_created_missing_returns_parse_error() {
         let json = serde_json::json!({ "gramps_id": "I0001" });
-        let err = extract_handle(json).unwrap_err();
+        let err = extract_created(json).unwrap_err();
         assert!(matches!(err, ClientError::Parse(_)));
         assert!(err.to_string().contains("no handle in response"));
     }
 
     #[test]
-    fn extract_handle_null_returns_parse_error() {
+    fn extract_created_null_returns_parse_error() {
         let json = serde_json::json!({ "handle": null });
-        assert!(extract_handle(json).is_err());
+        assert!(extract_created(json).is_err());
     }
 }

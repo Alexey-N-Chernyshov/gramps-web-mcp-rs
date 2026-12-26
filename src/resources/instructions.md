@@ -5,8 +5,9 @@ and may reference a place; citations attach to a person/family/event/etc.
 and reference a source.
 
 Most tools take or return `handle` (the stable internal ID; create_* tools
-return one). `get_object` also accepts `gramps_id` (the human-readable ID,
-e.g. I0001) as an alternative lookup key for a single object.
+return it, with the `gramps_id`). `get_object` also accepts `gramps_id` (the
+human-readable ID, e.g. I0001) as an alternative lookup key for a single
+object.
 
 To find records: use `search` for full-text lookup; `list_objects` for
 native Gramps filter rules (relationship, ancestor/descendant, tag-based,

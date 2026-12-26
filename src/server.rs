@@ -162,11 +162,22 @@ fn ok_json(v: serde_json::Value) -> Result<CallToolResult, McpError> {
     Ok(CallToolResult::success(vec![ContentBlock::text(text)]))
 }
 
-/// The reply of a create tool.
-fn created(object_type: &str, handle: String) -> Result<CallToolResult, McpError> {
-    Ok(CallToolResult::success(vec![ContentBlock::text(format!(
-        "Created {object_type} with handle: {handle}"
-    ))]))
+/// The reply of a create tool: first the sentence these tools have always returned, kept
+/// word for word for whoever reads the handle out of it, then the same record as JSON
+/// (`gramps_id` is null for a tag, which has none).
+fn created(object_type: &str, created: create::Created) -> Result<CallToolResult, McpError> {
+    let summary = serde_json::json!({
+        "handle": created.handle,
+        "gramps_id": created.gramps_id,
+        "object_type": object_type,
+    });
+    Ok(CallToolResult::success(vec![
+        ContentBlock::text(format!(
+            "Created {object_type} with handle: {}",
+            created.handle
+        )),
+        ContentBlock::text(summary.to_string()),
+    ]))
 }
 
 fn api_err(e: impl std::fmt::Display) -> Result<CallToolResult, McpError> {
@@ -495,7 +506,7 @@ list_objects + `rules` when you need to combine multiple native Gramps rules.")]
         };
         create::create_person(&client, req)
             .await
-            .map_or_else(api_err, |handle| created("person", handle))
+            .map_or_else(api_err, |record| created("person", record))
     }
 
     #[tool(description = "Create a new family linking father and/or mother by their handles")]
@@ -511,7 +522,7 @@ list_objects + `rules` when you need to combine multiple native Gramps rules.")]
         };
         create::create_family(&client, req)
             .await
-            .map_or_else(api_err, |handle| created("family", handle))
+            .map_or_else(api_err, |record| created("family", record))
     }
 
     #[tool(description = "Create a new event (birth, death, marriage, etc.)")]
@@ -527,7 +538,7 @@ list_objects + `rules` when you need to combine multiple native Gramps rules.")]
         };
         create::create_event(&client, req)
             .await
-            .map_or_else(api_err, |handle| created("event", handle))
+            .map_or_else(api_err, |record| created("event", record))
     }
 
     #[tool(description = "Create a new place record")]
@@ -543,7 +554,7 @@ list_objects + `rules` when you need to combine multiple native Gramps rules.")]
         };
         create::create_place(&client, req)
             .await
-            .map_or_else(api_err, |handle| created("place", handle))
+            .map_or_else(api_err, |record| created("place", record))
     }
 
     #[tool(description = "Create a new source record")]
@@ -559,7 +570,7 @@ list_objects + `rules` when you need to combine multiple native Gramps rules.")]
         };
         create::create_source(&client, req)
             .await
-            .map_or_else(api_err, |handle| created("source", handle))
+            .map_or_else(api_err, |record| created("source", record))
     }
 
     #[tool(description = "Create a new tag with a name, optional color (hex) and priority")]
@@ -575,11 +586,7 @@ list_objects + `rules` when you need to combine multiple native Gramps rules.")]
         let client = self.client_for(&context)?;
         create::create_tag(&client, &name, color.as_deref(), priority)
             .await
-            .map_or_else(api_err, |handle| {
-                Ok(CallToolResult::success(vec![ContentBlock::text(format!(
-                    "Created tag with handle: {handle}"
-                ))]))
-            })
+            .map_or_else(api_err, |record| created("tag", record))
     }
 
     #[tool(description = "Create a new citation linking a source by handle")]
@@ -595,7 +602,7 @@ list_objects + `rules` when you need to combine multiple native Gramps rules.")]
         };
         create::create_citation(&client, &body)
             .await
-            .map_or_else(api_err, |handle| created("citation", handle))
+            .map_or_else(api_err, |record| created("citation", record))
     }
 
     #[tool(description = "Create a new repository record")]
@@ -607,11 +614,7 @@ list_objects + `rules` when you need to combine multiple native Gramps rules.")]
         let client = self.client_for(&context)?;
         create::create_repository(&client, &name, repo_type.as_deref())
             .await
-            .map_or_else(api_err, |handle| {
-                Ok(CallToolResult::success(vec![ContentBlock::text(format!(
-                    "Created repository with handle: {handle}"
-                ))]))
-            })
+            .map_or_else(api_err, |record| created("repository", record))
     }
 
     #[tool(description = "Create a text note")]
@@ -627,7 +630,7 @@ list_objects + `rules` when you need to combine multiple native Gramps rules.")]
         };
         create::create_note(&client, &body)
             .await
-            .map_or_else(api_err, |handle| created("note", handle))
+            .map_or_else(api_err, |record| created("note", record))
     }
 
     #[tool(description = "\
@@ -666,20 +669,12 @@ client's own workspace).")]
                     is_private,
                 )
                 .await
-                .map_or_else(api_err, |handle| {
-                    Ok(CallToolResult::success(vec![ContentBlock::text(format!(
-                        "Created media with handle: {handle}"
-                    ))]))
-                })
+                .map_or_else(api_err, |record| created("media", record))
             }
             (_, Some(url), None) => {
                 create::create_media_from_url(&client, url, description.as_deref(), mime.as_deref())
                     .await
-                    .map_or_else(api_err, |handle| {
-                        Ok(CallToolResult::success(vec![ContentBlock::text(format!(
-                            "Created media with handle: {handle}"
-                        ))]))
-                    })
+                    .map_or_else(api_err, |record| created("media", record))
             }
             (Some(path), None, None) => create::create_media_from_path(
                 &client,
@@ -688,11 +683,7 @@ client's own workspace).")]
                 mime.as_deref(),
             )
             .await
-            .map_or_else(api_err, |handle| {
-                Ok(CallToolResult::success(vec![ContentBlock::text(format!(
-                    "Created media with handle: {handle}"
-                ))]))
-            }),
+            .map_or_else(api_err, |record| created("media", record)),
             (None, None, None) => Ok(CallToolResult::error(vec![ContentBlock::text(
                 "Exactly one of path, url, or data_base64 must be provided",
             )])),

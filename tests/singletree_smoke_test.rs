@@ -97,7 +97,8 @@ async fn login_write_and_read_round_trip_in_single_tree_mode() {
         },
     )
     .await
-    .expect("creating a person should succeed in single-tree mode");
+    .expect("creating a person should succeed in single-tree mode")
+    .handle;
 
     let person = get::get_object_by_handle(&client, "people", &handle, get::ReadOptions::default())
         .await

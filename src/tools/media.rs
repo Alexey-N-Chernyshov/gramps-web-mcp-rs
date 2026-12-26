@@ -126,24 +126,30 @@ pub async fn create_media_from_bytes(
     description: Option<&str>,
     mime: Option<&str>,
     is_private: Option<bool>,
-) -> std::result::Result<Handle, MediaUploadError> {
+) -> std::result::Result<create::Created, MediaUploadError> {
     check_size(&bytes, client.max_media_bytes())?;
     let resolved_mime = resolve_mime(&bytes, mime)?;
 
     let resp: serde_json::Value = client
         .post_bytes("/api/media/", bytes, &resolved_mime)
         .await?;
-    let handle = create::extract_handle(resp)?;
+    let created = create::extract_created(resp)?;
 
-    if let Err(e) =
-        apply_media_metadata(client, &handle, &resolved_mime, description, is_private).await
+    if let Err(e) = apply_media_metadata(
+        client,
+        &created.handle,
+        &resolved_mime,
+        description,
+        is_private,
+    )
+    .await
     {
         return Err(MediaUploadError {
-            handle: Some(handle),
+            handle: Some(created.handle),
             source: e,
         });
     }
-    Ok(handle)
+    Ok(created)
 }
 
 async fn apply_media_metadata(
