@@ -360,9 +360,9 @@ pub struct CreateRepositoryInput {
 pub struct CreateMediaInput {
     /// Path to an existing file on the Gramps server (relative to media directory).
     pub path: Option<String>,
-    /// Must be a direct link to the file itself, not a webpage that displays it —
-    /// use the URL that serves the raw bytes (Content-Type: image/... or similar),
-    /// not a gallery or viewer page that returns HTML.
+    /// Direct http(s) link to the file itself, not a webpage that displays it (a URL that
+    /// returns HTML is refused). The MCP server downloads it itself, by default from public
+    /// addresses only.
     pub url: Option<String>,
     /// Base64-encoded file bytes. Use this to upload a file that exists only on the MCP
     /// client's side — `path` only works for files already on the Gramps server, and `url`
@@ -373,9 +373,11 @@ pub struct CreateMediaInput {
     /// MIME type, e.g. "image/jpeg". Detected automatically for URL downloads and for
     /// `data_base64` uploads (and cross-checked against the actual file content).
     pub mime: Option<String>,
-    /// Whether the media should be marked private. Only applies to `data_base64` uploads;
-    /// set at creation time so there is no window where the record is public.
+    /// Whether the media should be marked private.
     pub is_private: Option<bool>,
+    /// Set to true to store the file even if a media object with the same content (MD5)
+    /// already exists. `url` and `data_base64` only. Default false.
+    pub allow_duplicate: Option<bool>,
 }
 
 #[derive(Deserialize, JsonSchema)]

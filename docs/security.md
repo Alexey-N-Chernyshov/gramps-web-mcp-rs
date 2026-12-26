@@ -70,6 +70,26 @@ A plain HTML form submission to `/authorize` (the OAuth login page) is not subje
 
 `/health`, and in OAuth mode the discovery documents, `/register`, `/authorize`, and `/token` — see [endpoints.md](endpoints.md) for the full list. `/authorize` is the one of these that still gates on something: a real Gramps Web login.
 
+## Media downloads from URLs
+
+`create_media` with a `url` makes the MCP server itself fetch that URL — from wherever the server runs, which is usually next to Gramps Web and inside a network the AI client cannot reach. The URL is chosen by the model, and a model can be steered by what it reads (a transcribed record, a web page). So the download is treated as untrusted input:
+
+- Only `http://` and `https://` URLs.
+- Only public addresses. Loopback (`127.0.0.0/8`, `::1`), private (`10/8`, `172.16/12`, `192.168/16`, `fc00::/7`), link-local (`169.254/16`, which holds the cloud metadata address `169.254.169.254`, and `fe80::/10`), carrier-grade NAT (`100.64/10`), `0.0.0.0` and the other reserved ranges are refused, including when written as an IPv4-mapped IPv6 address (`::ffff:127.0.0.1`) or in decimal or hex form.
+- The check is made on the address the connection actually goes to: for a host name, on the DNS answer the connection is then made from (not on a separate lookup that could give a different answer), and a name with any non-public address among its answers is refused as a whole. It is made again for every redirect, of which at most 5 are followed.
+- An answer other than 2xx is an error, never a file. A web page (HTML) is refused unless the caller passes `mime: "text/html"`.
+- The body is read as a stream and dropped as soon as it exceeds `MCP_MAX_MEDIA_BYTES`. A download gets 10 seconds to connect and 60 seconds in total.
+- The request carries no Gramps Web credential: it comes from an HTTP client of its own, separate from the one that talks to the Gramps Web API.
+
+Nothing is sent to Gramps Web until the download has passed all of this.
+
+`MCP_MEDIA_URL_ALLOW_PRIVATE=true` lifts the address rule, and only that one — for example when the files to attach are served from a NAS on the same LAN. With it, anyone who can call `create_media` can make the server request any address it can reach and store the answer as a media object, so only set it where every caller is trusted with that.
+
+Two limits to know:
+
+- With the default setting, these downloads ignore proxy environment variables (`HTTP_PROXY`, `HTTPS_PROXY`) and connect directly: through a proxy, it is the proxy that resolves the name and connects, so there would be no address to check. If the server can only reach the internet through a proxy, set `MCP_MEDIA_URL_ALLOW_PRIVATE=true` and let the proxy decide what may be fetched.
+- "Public" is a property of the address, not of the service behind it: an internal service that listens on a public address is not protected by this.
+
 ## Read-only mode is not a security boundary
 
 `GRAMPS_READONLY=true` hides write tools from the AI client at the MCP layer only. Anyone with shell or network access to the server's own Gramps credentials (the static service account, or a stolen OAuth session) can call the Gramps Web API directly and bypass it entirely. The only real control is the Gramps Web role attached to those credentials — see [roles.md](roles.md).

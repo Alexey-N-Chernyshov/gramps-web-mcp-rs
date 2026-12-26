@@ -159,6 +159,43 @@ async fn create_media_requires_exactly_one_of_path_url_data_base64() {
 }
 
 #[tokio::test]
+async fn create_media_rejects_several_of_path_url_data_base64() {
+    let harness = McpHarness::new(test_config(false)).await;
+    for (arguments, got) in [
+        (
+            json!({"path": "/photos/a.jpg", "url": "https://example.com/a.jpg"}),
+            "got path and url",
+        ),
+        (
+            json!({"url": "https://example.com/a.jpg", "data_base64": "QUJD"}),
+            "got url and data_base64",
+        ),
+        (
+            json!({"path": "/photos/a.jpg", "data_base64": "QUJD"}),
+            "got path and data_base64",
+        ),
+        (
+            json!({
+                "path": "/photos/a.jpg",
+                "url": "https://example.com/a.jpg",
+                "data_base64": "QUJD",
+            }),
+            "got path and url and data_base64",
+        ),
+        // An empty string counts as not provided.
+        (
+            json!({"path": "", "url": "", "data_base64": ""}),
+            "got none",
+        ),
+    ] {
+        let error = expect_error_text(harness.call("create_media", arguments).await);
+        assert!(error.contains("Exactly one of"), "got: {error}");
+        assert!(error.contains(got), "expected \"{got}\", got: {error}");
+        assert!(error.contains("Nothing was created"), "got: {error}");
+    }
+}
+
+#[tokio::test]
 async fn create_media_rejects_invalid_base64() {
     let harness = McpHarness::new(test_config(false)).await;
     let error = expect_error_text(
@@ -501,12 +538,10 @@ async fn replace_media_file_rejects_oversized_upload() {
     assert!(error.contains("exceeds"), "got: {error}");
 }
 
-/// Unlike the checks above, this one isn't local — it needs *some* server to talk to — but
-/// still no Gramps Web/Docker: a tiny fake HTTP server stands in, specifically to reproduce a
-/// partial failure (binary stored, metadata PATCH failed) and confirm `create_media` surfaces
-/// the handle so the record is recoverable instead of silently orphaned.
-#[tokio::test]
-async fn create_media_surfaces_the_handle_when_metadata_application_fails() {
+/// A tiny fake Gramps Web that stores any upload under `fakehandle0001` and then fails the
+/// metadata PUT — a partial failure (binary stored, metadata not applied) no real server
+/// produces on demand. Returns its base URL.
+async fn fake_gramps_failing_the_metadata_put() -> String {
     use axum::{
         extract::Path,
         http::StatusCode,
@@ -537,6 +572,8 @@ async fn create_media_surfaces_the_handle_when_metadata_application_fails() {
         StatusCode::INTERNAL_SERVER_ERROR
     }
 
+    // No `/api/media/query/` route: the look for an existing copy gets a 404, which must
+    // not stop the upload.
     let app = Router::new()
         .route("/api/token/", post(token))
         .route("/api/media/", post(create_media_handler))
@@ -549,9 +586,18 @@ async fn create_media_surfaces_the_handle_when_metadata_application_fails() {
     tokio::spawn(async move {
         axum::serve(listener, app).await.unwrap();
     });
+    format!("http://{addr}")
+}
 
+/// Unlike the checks above, this one isn't local — it needs *some* server to talk to — but
+/// still no Gramps Web/Docker: a tiny fake HTTP server stands in, specifically to reproduce a
+/// partial failure (binary stored, metadata PATCH failed) and confirm `create_media` surfaces
+/// the handle so the record is recoverable instead of silently orphaned.
+#[tokio::test]
+async fn create_media_surfaces_the_handle_when_metadata_application_fails() {
     let config = gramps_web_mcp_rs::config::Config {
-        gramps_api_url: format!("http://{addr}")
+        gramps_api_url: fake_gramps_failing_the_metadata_put()
+            .await
             .parse()
             .expect("fake server address should be a valid URL"),
         ..test_config(false)
@@ -569,6 +615,115 @@ async fn create_media_surfaces_the_handle_when_metadata_application_fails() {
         error.contains("fakehandle0001"),
         "the handle must be surfaced even though metadata application failed, got: {error}"
     );
+}
+
+/// The same partial failure through `url`: the download succeeds, the file is stored, the
+/// metadata PUT fails — and the handle comes back, as it does for `data_base64`.
+#[tokio::test]
+async fn create_media_from_url_surfaces_the_handle_when_metadata_application_fails() {
+    use axum::{routing::get, Router};
+
+    let file_server = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let file_addr = file_server.local_addr().unwrap();
+    let app = Router::new().route("/scan.jpg", get(|| async { fake_jpeg(b"a scanned page") }));
+    tokio::spawn(async move {
+        axum::serve(file_server, app).await.unwrap();
+    });
+
+    let config = gramps_web_mcp_rs::config::Config {
+        gramps_api_url: fake_gramps_failing_the_metadata_put()
+            .await
+            .parse()
+            .expect("fake server address should be a valid URL"),
+        mcp_media_url_allow_private: true,
+        ..test_config(false)
+    };
+    let harness = McpHarness::new(config).await;
+    let error = expect_error_text(
+        harness
+            .call(
+                "create_media",
+                json!({"url": format!("http://{file_addr}/scan.jpg"), "is_private": true}),
+            )
+            .await,
+    );
+    assert!(
+        error.contains("fakehandle0001"),
+        "the handle must be surfaced even though metadata application failed, got: {error}"
+    );
+    assert!(error.contains("update_media"), "got: {error}");
+}
+
+/// A download that is refused must not reach Gramps Web at all — not even to log in. The
+/// fake backend here counts every request it gets, whatever the path.
+#[tokio::test]
+async fn create_media_from_url_refused_download_never_reaches_gramps() {
+    use axum::{http::StatusCode, routing::get, Router};
+    use std::sync::{
+        atomic::{AtomicUsize, Ordering},
+        Arc,
+    };
+
+    let gramps_requests = Arc::new(AtomicUsize::new(0));
+    let counter = gramps_requests.clone();
+    let gramps = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let gramps_addr = gramps.local_addr().unwrap();
+    let app = Router::new().fallback(move || {
+        counter.fetch_add(1, Ordering::SeqCst);
+        async { StatusCode::INTERNAL_SERVER_ERROR }
+    });
+    tokio::spawn(async move {
+        axum::serve(gramps, app).await.unwrap();
+    });
+
+    let file_server = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let file_addr = file_server.local_addr().unwrap();
+    let app = Router::new()
+        .route(
+            "/forbidden.jpg",
+            get(|| async { (StatusCode::FORBIDDEN, "<html>Access denied</html>") }),
+        )
+        .route(
+            "/page.jpg",
+            get(|| async { "<html><body>Sign in to view this image</body></html>" }),
+        )
+        .route("/big.jpg", get(|| async { fake_jpeg(&[0u8; 64]) }));
+    tokio::spawn(async move {
+        axum::serve(file_server, app).await.unwrap();
+    });
+
+    // Private addresses allowed: the three mock files are reachable, and refused for what
+    // they are. Not allowed: refused for where they are.
+    for (allow_private, path, expected) in [
+        (true, "forbidden.jpg", "HTTP 403"),
+        (true, "page.jpg", "returned a web page, not a file"),
+        (true, "big.jpg", "larger than the configured limit"),
+        (false, "big.jpg", "only downloads from public addresses"),
+    ] {
+        let config = gramps_web_mcp_rs::config::Config {
+            gramps_api_url: format!("http://{gramps_addr}")
+                .parse()
+                .expect("fake server address should be a valid URL"),
+            mcp_media_url_allow_private: allow_private,
+            mcp_max_media_bytes: 60,
+            ..test_config(false)
+        };
+        let harness = McpHarness::new(config).await;
+        let error = expect_error_text(
+            harness
+                .call(
+                    "create_media",
+                    json!({"url": format!("http://{file_addr}/{path}")}),
+                )
+                .await,
+        );
+        assert!(error.contains(expected), "{path}, got: {error}");
+        assert!(
+            error.contains("No media object was created"),
+            "got: {error}"
+        );
+    }
+    assert_eq!(gramps_requests.load(Ordering::SeqCst), 0);
 }
 
 /// `GRAMPS_SYNC_TOKEN` signs in by exchanging a persistent sync token for a

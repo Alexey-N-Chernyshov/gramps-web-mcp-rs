@@ -85,6 +85,11 @@ pub struct Config {
     pub mcp_keep_alive: u64,
     #[serde(default = "default_max_media_bytes")]
     pub mcp_max_media_bytes: u64,
+    /// Lets `create_media`'s `url` mode download from loopback, private and link-local
+    /// addresses too. Off by default: a URL handed to the server by a model must not be a
+    /// way to read the server's own network.
+    #[serde(default)]
+    pub mcp_media_url_allow_private: bool,
     /// Enables per-user OAuth 2.1 authorization on the HTTP transport instead of
     /// the single static `mcp_auth_token`/service-account identity.
     /// Off by default.
@@ -242,11 +247,26 @@ mod tests {
             mcp_allowed_origins: None,
             mcp_keep_alive: default_mcp_keep_alive(),
             mcp_max_media_bytes: default_max_media_bytes(),
+            mcp_media_url_allow_private: false,
             mcp_oauth_enabled: false,
             mcp_oauth_storage_path: default_oauth_storage_path(),
             mcp_oauth_storage_key: None,
             mcp_oauth_public_url: None,
         }
+    }
+
+    #[test]
+    fn media_url_allow_private_is_off_unless_set() {
+        let parse = |extra: Option<(&str, &str)>| {
+            let vars = [("GRAMPS_API_URL", "http://gramps.invalid")]
+                .into_iter()
+                .chain(extra)
+                .map(|(k, v)| (k.to_string(), v.to_string()));
+            envy::from_iter::<_, Config>(vars).unwrap()
+        };
+        assert!(!parse(None).mcp_media_url_allow_private);
+        assert!(!parse(Some(("MCP_MEDIA_URL_ALLOW_PRIVATE", "false"))).mcp_media_url_allow_private);
+        assert!(parse(Some(("MCP_MEDIA_URL_ALLOW_PRIVATE", "true"))).mcp_media_url_allow_private);
     }
 
     #[test]

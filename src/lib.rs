@@ -22,3 +22,4 @@ pub mod models;
 pub mod oauth;
 pub mod server;
 pub mod tools;
+pub mod url_fetch;
