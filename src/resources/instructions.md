@@ -25,6 +25,21 @@ record with `get_object`. When you need several already-known objects
 (e.g. the parents of a list of families), use `list_objects`'s `handles`
 in one call instead of a series of `get_object` calls.
 
+`find_duplicates` compares a person or a couple with the whole tree and
+tolerates what `search` misses: spelling variants of a surname, first names
+shortened or in another order, estimated dates. Call it before
+`create_person` (mode "candidate", with everything the record gives: names,
+gender, birth, death, parents, spouse) and before `create_family` (mode
+"couple", with the two partners), and reuse the existing record when one
+matches instead of creating a second one. What it returns are hints with
+their reasons, never proof: show them to the user before any merge. An
+answer with `complete: false`, or an error, is not a "no duplicate" answer.
+First names are matched in a close spelling (Maria / Marie, Estienne /
+Étienne) or abbreviated (J.-B., Jn Bte), not when translated or replaced by
+a nickname (Hendrik / Henri): when `same_surname_other_first_name` is
+above zero, call again without `first_name` and read the list. `matches`
+above the number of entries returned means the list was cut: raise `limit`.
+
 `update_*` tools apply `data` as a JSON Merge Patch (RFC 7396): pass in only
 the fields you want to change, and every other field already on the record
 is preserved. A nested object (e.g. `primary_name`) is merged recursively,

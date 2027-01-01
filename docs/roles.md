@@ -15,14 +15,14 @@ Roles are a property of a Gramps Web user account, defined by `gramps-web-api` (
 
 Verified against the `gramps-web-api` endpoints the tools call (`require_permissions(...)` in its resource handlers).
 
-| Tool group                                                 | Permission(s) required                                         | Minimum role                |
-| ---------------------------------------------------------- | -------------------------------------------------------------- | --------------------------- |
-| Read (search, get, query, timelines, relations, tree info) | none for public data; `ViewPrivate` to see private records too | Member (to read everything) |
-| Create                                                     | `AddObject`                                                    | Contributor                 |
-| Update                                                     | `EditObject`                                                   | Editor                      |
-| Delete                                                     | `DeleteObject`                                                 | Editor                      |
-| Merge                                                      | `EditObject` + `DeleteObject`                                  | Editor                      |
-| Media file replace                                         | `EditObject`                                                   | Editor                      |
+| Tool group                                                             | Permission(s) required                                         | Minimum role                |
+| ---------------------------------------------------------------------- | -------------------------------------------------------------- | --------------------------- |
+| Read (search, duplicates, get, query, timelines, relations, tree info) | none for public data; `ViewPrivate` to see private records too | Member (to read everything) |
+| Create                                                                 | `AddObject`                                                    | Contributor                 |
+| Update                                                                 | `EditObject`                                                   | Editor                      |
+| Delete                                                                 | `DeleteObject`                                                 | Editor                      |
+| Merge                                                                  | `EditObject` + `DeleteObject`                                  | Editor                      |
+| Media file replace                                                     | `EditObject`                                                   | Editor                      |
 
 ## Recommendations
 

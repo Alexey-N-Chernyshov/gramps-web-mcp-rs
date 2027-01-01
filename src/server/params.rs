@@ -213,6 +213,45 @@ pub struct QueryObjectInput {
     pub count: Option<bool>,
 }
 
+#[derive(Deserialize, JsonSchema, Clone, Copy, Debug, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+pub enum DuplicateMode {
+    Candidate,
+    Couple,
+}
+
+#[derive(Deserialize, JsonSchema, Debug)]
+pub struct FindDuplicatesInput {
+    /// "candidate" (default): people resembling the person described by the fields below.
+    /// "couple": families joining `father` and `mother`, or close namesakes of them.
+    pub mode: Option<DuplicateMode>,
+    /// Surname as written in the record.
+    pub surname: Option<String>,
+    /// First names, in any order. Leave out to list everyone of that surname.
+    pub first_name: Option<String>,
+    /// Gender: 0=female, 1=male, 2=unknown, 3=other
+    pub gender: Option<i32>,
+    /// Birth year or date: "1851", "1851-05-03", or "about 1849" for an estimate.
+    pub birth: Option<String>,
+    /// Death year or date, same forms as `birth`.
+    pub death: Option<String>,
+    /// Years allowed between two dates when one is a year only, estimated or "about".
+    /// Default 5.
+    pub tolerance_years: Option<u32>,
+    /// Birth or death place name.
+    pub place: Option<String>,
+    /// A handle, a Gramps ID, or a name ("First names Surname" or "Surname, First names").
+    /// A single word is compared as a surname and as a first name. A handle or Gramps ID
+    /// that names nobody is an error. Required in couple mode.
+    pub father: Option<String>,
+    /// Same forms as `father`. Required in couple mode.
+    pub mother: Option<String>,
+    /// Same forms as `father`. Candidate mode only.
+    pub spouse: Option<String>,
+    /// Max results (default 10, max 50).
+    pub limit: Option<u32>,
+}
+
 #[derive(Deserialize, JsonSchema, Debug)]
 pub struct ObjectTypeInput {
     /// Required. A quoted string, one of: "person", "family", "event", "place", "note", "citation", "source", "media", "repository".
