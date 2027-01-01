@@ -18,5 +18,6 @@ pub mod get;
 pub mod media;
 pub mod merge;
 pub mod query;
+pub mod records;
 pub mod search;
 pub mod update;

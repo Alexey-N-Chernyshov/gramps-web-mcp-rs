@@ -117,3 +117,81 @@ async fn forward(http: &reqwest::Client, upstream: &str, request: Request) -> Re
         .body(Body::from(body))
         .expect("failed to build the proxied response")
 }
+
+/// What [`faulty`] does to a request instead of passing it through.
+#[allow(dead_code)]
+pub enum Fault {
+    /// Forward the request, then answer with this status in place of Gramps Web's answer:
+    /// what the request did is done, and the caller is told it failed.
+    AnswerAfter(http::StatusCode),
+    /// Answer with this status without forwarding: nothing happens in Gramps Web.
+    AnswerInstead(http::StatusCode),
+    /// Forward the request, then close the connection without an answer.
+    HangUpAfter,
+}
+
+/// Starts a proxy to `upstream` and returns its base URL, for tests about a server that
+/// fails around a write.
+///
+/// `fault` is given the method and the path of every request, and returns what to break
+/// in it, or `None` to pass it through untouched. It is also a place to record what the
+/// client under test sends.
+#[allow(dead_code)]
+pub async fn faulty<F>(upstream: &str, fault: F) -> String
+where
+    F: Fn(&http::Method, &str) -> Option<Fault> + Send + Sync + 'static,
+{
+    let http = reqwest::Client::builder()
+        .no_gzip()
+        .no_brotli()
+        .no_zstd()
+        .build()
+        .expect("failed to build the proxy's HTTP client");
+    let upstream = upstream.to_string();
+    let fault = Arc::new(fault);
+
+    let app = axum::Router::new().fallback(move |request: Request| {
+        let (http, upstream, fault) = (http.clone(), upstream.clone(), fault.clone());
+        async move {
+            let failure = |status: http::StatusCode| {
+                Response::builder()
+                    .status(status)
+                    .header(http::header::CONTENT_TYPE, "application/json")
+                    .body(Body::from(format!(
+                        r#"{{"error": {{"code": {}, "message": "injected by the test proxy"}}}}"#,
+                        status.as_u16()
+                    )))
+                    .expect("failed to build the injected response")
+            };
+            match fault(request.method(), request.uri().path()) {
+                None => forward(&http, &upstream, request).await,
+                Some(Fault::AnswerInstead(status)) => failure(status),
+                Some(Fault::AnswerAfter(status)) => {
+                    forward(&http, &upstream, request).await;
+                    failure(status)
+                }
+                Some(Fault::HangUpAfter) => {
+                    forward(&http, &upstream, request).await;
+                    // Unwinding out of the handler takes the task that serves this
+                    // connection down with it, so the socket closes with nothing sent.
+                    // `resume_unwind` does it without running the panic hook: no noise in
+                    // the test output.
+                    std::panic::resume_unwind(Box::new("hanging up"));
+                }
+            }
+        }
+    });
+
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+        .await
+        .expect("failed to bind the proxy's listener");
+    let addr = listener
+        .local_addr()
+        .expect("the proxy's listener should have an address");
+    tokio::spawn(async move {
+        axum::serve(listener, app)
+            .await
+            .expect("the proxy stopped unexpectedly");
+    });
+    format!("http://{addr}")
+}

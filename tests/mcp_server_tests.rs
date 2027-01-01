@@ -42,7 +42,7 @@ async fn list_tools_returns_all_tools_with_valid_descriptions_and_schemas() {
     let harness = McpHarness::new(test_config(false)).await;
     let tools = harness.list_tools().await;
 
-    assert_eq!(tools.len(), 44, "expected all 44 tools, got: {tools:?}");
+    assert_eq!(tools.len(), 45, "expected all 45 tools, got: {tools:?}");
 
     for tool in &tools {
         assert!(
@@ -85,6 +85,10 @@ async fn readonly_mode_hides_write_tools() {
     assert!(
         !names.contains(&"create_person"),
         "readonly mode should hide create_person, got: {names:?}"
+    );
+    assert!(
+        !names.contains(&"create_records"),
+        "readonly mode should hide create_records, got: {names:?}"
     );
     assert!(
         !names.contains(&"delete_object"),
@@ -342,6 +346,163 @@ async fn update_person_rejects_mismatched_handle_in_data() {
             .await,
     );
     assert!(error.contains("H1") && error.contains("H2"), "got: {error}");
+}
+
+// `create_records` validates its whole input before the first write, and answers with a
+// JSON report even when it fails. With no handle of the tree in the input, validation needs
+// no request at all: these calls never reach Gramps Web.
+#[tokio::test]
+async fn create_records_reports_every_problem_at_once_without_touching_gramps_web() {
+    let harness = McpHarness::new(test_config(false)).await;
+    let text = expect_error_text(
+        harness
+            .call(
+                "create_records",
+                json!({
+                    "idempotency_key": "register-12/image-45/marriage-3",
+                    "records": [
+                        {"ref": "groom", "type": "person", "first_name": "Anselme",
+                         "events": ["@wedding"]},
+                        {"ref": "birth", "type": "event", "event_type": "Birth",
+                         "date": [31, 2, 1820]},
+                        {"ref": "couple", "type": "family", "father": "@groom",
+                         "mother": "@groom", "children": ["@birth"]},
+                    ],
+                }),
+            )
+            .await,
+    );
+    let report: serde_json::Value =
+        serde_json::from_str(&text).expect("the report of a refused call should be JSON");
+
+    assert_eq!(report["status"], "invalid", "got: {report}");
+    assert_eq!(
+        report["message"],
+        "The input has 4 problems. Nothing was written. Fix them and call again."
+    );
+    let problems: Vec<&str> = report["problems"]
+        .as_array()
+        .expect("the report should list the problems")
+        .iter()
+        .filter_map(|problem| problem.as_str())
+        .collect();
+    assert_eq!(problems.len(), 4, "got: {problems:?}");
+    for expected in [
+        "no record with ref \"wedding\" in this call",
+        "has no day 31",
+        "the same person",
+        "\"@birth\" is an event, expected a person",
+    ] {
+        assert!(
+            problems.iter().any(|problem| problem.contains(expected)),
+            "expected a problem about {expected:?}, got: {problems:?}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn create_records_rejects_a_field_it_does_not_know() {
+    let harness = McpHarness::new(test_config(false)).await;
+    // Refused when the arguments are parsed, before the tool runs: a field silently
+    // dropped would be a record created without it.
+    let result = harness
+        .call(
+            "create_records",
+            json!({
+                "idempotency_key": "register-12/image-45/marriage-3",
+                "records": [{"ref": "groom", "type": "person", "nickname": "Ans"}],
+            }),
+        )
+        .await;
+    let error = match result {
+        Ok(result) => expect_error_text(Ok(result)),
+        Err(error) => error.to_string(),
+    };
+    assert!(error.contains("nickname"), "got: {error}");
+}
+
+// A misspelt `role` would make the witness of an event its principal: it is refused when
+// the arguments are parsed, by name.
+#[tokio::test]
+async fn create_records_rejects_a_misspelt_field_of_an_event_link() {
+    let harness = McpHarness::new(test_config(false)).await;
+    let result = harness
+        .call(
+            "create_records",
+            json!({
+                "idempotency_key": "register-12/image-45/marriage-3",
+                "records": [
+                    {"ref": "wedding", "type": "event", "event_type": "Marriage"},
+                    {"ref": "witness", "type": "person", "first_name": "Basile",
+                     "events": [{"event": "@wedding", "rol": "Witness"}]},
+                ],
+            }),
+        )
+        .await;
+    let error = match result {
+        Ok(result) => expect_error_text(Ok(result)),
+        Err(error) => error.to_string(),
+    };
+    assert!(error.contains("unknown field `rol`"), "got: {error}");
+}
+
+// More links than a call may hold: refused before any of the handles is looked up, which
+// the unreachable server would turn into another report.
+#[tokio::test]
+async fn create_records_refuses_too_many_links_without_looking_any_up() {
+    let harness = McpHarness::new(test_config(false)).await;
+    let events: Vec<String> = (0..600).map(|n| format!("EVENT{n}")).collect();
+    let text = expect_error_text(
+        harness
+            .call(
+                "create_records",
+                json!({
+                    "idempotency_key": "register-12/image-45/marriage-3",
+                    "records": [{"ref": "busy", "type": "person", "events": events}],
+                }),
+            )
+            .await,
+    );
+    let report: serde_json::Value =
+        serde_json::from_str(&text).expect("the report of a refused call should be JSON");
+
+    assert_eq!(report["status"], "invalid", "got: {report}");
+    assert_eq!(
+        report["problems"],
+        json!([
+            "the call holds 600 links, the limit is 500: split the work into several calls, \
+             each with its own idempotency_key"
+        ])
+    );
+}
+
+// The server cannot be reached: the creation fails and so does the lookup that would tell
+// what happened. The report says it does not know, rather than "nothing was written".
+#[tokio::test]
+async fn create_records_says_so_when_it_cannot_tell_what_was_written() {
+    let harness = McpHarness::new(test_config(false)).await;
+    let input = json!({
+        "idempotency_key": "register-12/image-45/marriage-3",
+        "records": [{"ref": "groom", "type": "person", "first_name": "Anselme"}],
+    });
+    let text = expect_error_text(harness.call("create_records", input).await);
+    let report: serde_json::Value =
+        serde_json::from_str(&text).expect("the report of a failed call should be JSON");
+
+    assert_eq!(report["status"], "unknown", "got: {report}");
+    assert_eq!(report["records"][0]["status"], "unknown");
+    assert!(
+        report["message"]
+            .as_str()
+            .is_some_and(|message| message.contains("Call again with the same idempotency_key")),
+        "got: {report}"
+    );
+    assert!(
+        report["error"]
+            .as_str()
+            .is_some_and(|error| error.contains("127.0.0.1:9")),
+        "expected the underlying connection error to surface, got: {report}"
+    );
 }
 
 // ── Network error mapping ──────────────────────────────────────────────────

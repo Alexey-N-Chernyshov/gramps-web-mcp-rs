@@ -15,6 +15,9 @@
 use schemars::JsonSchema;
 use serde::Deserialize;
 
+// The input of `create_records` is read by its planner: it is defined next to it.
+pub use crate::tools::records::CreateRecordsInput;
+
 #[derive(JsonSchema, Clone, Copy, Debug, strum::IntoStaticStr)]
 #[serde(rename_all = "lowercase")]
 #[strum(serialize_all = "lowercase")]

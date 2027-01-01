@@ -20,16 +20,17 @@ use crate::{
     auth::{AuthManager, SyncTokenSource},
     client::GrampsClient,
     config::Config,
-    tools::{create, delete, get, media, merge, query, search, update},
+    tools::{create, delete, get, media, merge, query, records, search, update},
 };
 use base64::Engine as _;
 use http::request::Parts;
 use params::{
     CreateCitationInput, CreateEventInput, CreateFamilyInput, CreateMediaInput, CreateNoteInput,
-    CreatePersonInput, CreatePlaceInput, CreateRepositoryInput, CreateSourceInput, CreateTagInput,
-    DeleteObjectInput, GetMediaFileInput, GetObjectInput, HandleInput, HandlePairInput,
-    ListObjectsInput, MergeFamilyInput, MergeInput, MergePersonInput, ObjectTypeInput,
-    ProfileSection, QueryObjectInput, ReplaceMediaFileInput, SearchInput, UpdateInput,
+    CreatePersonInput, CreatePlaceInput, CreateRecordsInput, CreateRepositoryInput,
+    CreateSourceInput, CreateTagInput, DeleteObjectInput, GetMediaFileInput, GetObjectInput,
+    HandleInput, HandlePairInput, ListObjectsInput, MergeFamilyInput, MergeInput, MergePersonInput,
+    ObjectTypeInput, ProfileSection, QueryObjectInput, ReplaceMediaFileInput, SearchInput,
+    UpdateInput,
 };
 use rmcp::{
     handler::server::{
@@ -132,6 +133,7 @@ const WRITE_TOOLS: &[&str] = &[
     "create_note",
     "create_person",
     "create_place",
+    "create_records",
     "create_repository",
     "create_source",
     "update_citation",
@@ -788,6 +790,29 @@ client's own workspace).")]
     }
 
     #[tool(description = "\
+Create several linked records (source, citation, place, event, person, family, note) in \
+one all-or-nothing transaction, e.g. a whole register entry. Safe to repeat: after a \
+timeout or an error, call again with the same `idempotency_key` and input, nothing is \
+created twice (another key creates the records again). `attach` then adds links to objects already in the tree; it is outside \
+the transaction, and the same call again finishes it. The result's `status` and \
+`message` say what was written (see server instructions).")]
+    async fn create_records(
+        &self,
+        Parameters(input): Parameters<CreateRecordsInput>,
+        context: RequestContext<RoleServer>,
+    ) -> Result<CallToolResult, McpError> {
+        let client = self.client_for(&context)?;
+        let report = records::create_records(&client, &input).await;
+        let text = serde_json::to_string_pretty(&report).unwrap_or_default();
+        let content = vec![ContentBlock::text(text)];
+        Ok(if report.is_error() {
+            CallToolResult::error(content)
+        } else {
+            CallToolResult::success(content)
+        })
+    }
+
+    #[tool(description = "\
 Read back the binary content of a media object, size-limited, with MD5 and SHA-256 \
 for verifying it against a local original. Private media is refused unless \
 allow_private is explicitly set.")]
@@ -1439,6 +1464,7 @@ mod tests {
             "get_object",
             "list_objects",
             "delete_object",
+            "create_records",
         ] {
             assert!(
                 full_text.contains(name),
