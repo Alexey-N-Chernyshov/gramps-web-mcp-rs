@@ -20,3 +20,4 @@ pub mod merge;
 pub mod query;
 pub mod search;
 pub mod update;
+pub mod update_summary;

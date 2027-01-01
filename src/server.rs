@@ -30,6 +30,7 @@ use params::{
     DeleteObjectInput, GetMediaFileInput, GetObjectInput, HandleInput, HandlePairInput,
     ListObjectsInput, MergeFamilyInput, MergeInput, MergePersonInput, ObjectTypeInput,
     ProfileSection, QueryObjectInput, ReplaceMediaFileInput, SearchInput, UpdateInput,
+    UpdateResponse,
 };
 use rmcp::{
     handler::server::{
@@ -166,6 +167,17 @@ fn api_err(e: impl std::fmt::Display) -> Result<CallToolResult, McpError> {
     Ok(CallToolResult::error(vec![ContentBlock::text(
         e.to_string(),
     )]))
+}
+
+/// An `update_*` result in the form the caller asked for (see `UpdateResponse`).
+fn update_result(
+    outcome: update::UpdateOutcome,
+    response: Option<UpdateResponse>,
+) -> Result<CallToolResult, McpError> {
+    ok_json(match response.unwrap_or_default() {
+        UpdateResponse::Summary => outcome.summary(),
+        UpdateResponse::Full => outcome.into_transaction(),
+    })
 }
 
 /// `get::ReadOptions::profile` wants plain strings (it's below the typed `ProfileSection`
@@ -877,13 +889,17 @@ changed fields (see server instructions)."
     )]
     async fn update_person(
         &self,
-        Parameters(UpdateInput { handle, data }): Parameters<UpdateInput>,
+        Parameters(UpdateInput {
+            handle,
+            data,
+            response,
+        }): Parameters<UpdateInput>,
         context: RequestContext<RoleServer>,
     ) -> Result<CallToolResult, McpError> {
         let client = self.client_for(&context)?;
         update::update_person(&client, &handle, &data)
             .await
-            .map_or_else(api_err, ok_json)
+            .map_or_else(api_err, |outcome| update_result(outcome, response))
     }
 
     #[tool(
@@ -892,13 +908,17 @@ changed fields (see server instructions)."
     )]
     async fn update_family(
         &self,
-        Parameters(UpdateInput { handle, data }): Parameters<UpdateInput>,
+        Parameters(UpdateInput {
+            handle,
+            data,
+            response,
+        }): Parameters<UpdateInput>,
         context: RequestContext<RoleServer>,
     ) -> Result<CallToolResult, McpError> {
         let client = self.client_for(&context)?;
         update::update_family(&client, &handle, &data)
             .await
-            .map_or_else(api_err, ok_json)
+            .map_or_else(api_err, |outcome| update_result(outcome, response))
     }
 
     #[tool(
@@ -907,13 +927,17 @@ changed fields (see server instructions)."
     )]
     async fn update_event(
         &self,
-        Parameters(UpdateInput { handle, data }): Parameters<UpdateInput>,
+        Parameters(UpdateInput {
+            handle,
+            data,
+            response,
+        }): Parameters<UpdateInput>,
         context: RequestContext<RoleServer>,
     ) -> Result<CallToolResult, McpError> {
         let client = self.client_for(&context)?;
         update::update_event(&client, &handle, &data)
             .await
-            .map_or_else(api_err, ok_json)
+            .map_or_else(api_err, |outcome| update_result(outcome, response))
     }
 
     #[tool(
@@ -922,13 +946,17 @@ changed fields (see server instructions)."
     )]
     async fn update_place(
         &self,
-        Parameters(UpdateInput { handle, data }): Parameters<UpdateInput>,
+        Parameters(UpdateInput {
+            handle,
+            data,
+            response,
+        }): Parameters<UpdateInput>,
         context: RequestContext<RoleServer>,
     ) -> Result<CallToolResult, McpError> {
         let client = self.client_for(&context)?;
         update::update_place(&client, &handle, &data)
             .await
-            .map_or_else(api_err, ok_json)
+            .map_or_else(api_err, |outcome| update_result(outcome, response))
     }
 
     #[tool(
@@ -937,13 +965,17 @@ changed fields (see server instructions)."
     )]
     async fn update_source(
         &self,
-        Parameters(UpdateInput { handle, data }): Parameters<UpdateInput>,
+        Parameters(UpdateInput {
+            handle,
+            data,
+            response,
+        }): Parameters<UpdateInput>,
         context: RequestContext<RoleServer>,
     ) -> Result<CallToolResult, McpError> {
         let client = self.client_for(&context)?;
         update::update_source(&client, &handle, &data)
             .await
-            .map_or_else(api_err, ok_json)
+            .map_or_else(api_err, |outcome| update_result(outcome, response))
     }
 
     #[tool(
@@ -952,13 +984,17 @@ only changed fields (see server instructions)."
     )]
     async fn update_citation(
         &self,
-        Parameters(UpdateInput { handle, data }): Parameters<UpdateInput>,
+        Parameters(UpdateInput {
+            handle,
+            data,
+            response,
+        }): Parameters<UpdateInput>,
         context: RequestContext<RoleServer>,
     ) -> Result<CallToolResult, McpError> {
         let client = self.client_for(&context)?;
         update::update_citation(&client, &handle, &data)
             .await
-            .map_or_else(api_err, ok_json)
+            .map_or_else(api_err, |outcome| update_result(outcome, response))
     }
 
     #[tool(
@@ -967,13 +1003,17 @@ only changed fields (see server instructions)."
     )]
     async fn update_repository(
         &self,
-        Parameters(UpdateInput { handle, data }): Parameters<UpdateInput>,
+        Parameters(UpdateInput {
+            handle,
+            data,
+            response,
+        }): Parameters<UpdateInput>,
         context: RequestContext<RoleServer>,
     ) -> Result<CallToolResult, McpError> {
         let client = self.client_for(&context)?;
         update::update_repository(&client, &handle, &data)
             .await
-            .map_or_else(api_err, ok_json)
+            .map_or_else(api_err, |outcome| update_result(outcome, response))
     }
 
     #[tool(
@@ -982,13 +1022,17 @@ changed fields (see server instructions)."
     )]
     async fn update_note(
         &self,
-        Parameters(UpdateInput { handle, data }): Parameters<UpdateInput>,
+        Parameters(UpdateInput {
+            handle,
+            data,
+            response,
+        }): Parameters<UpdateInput>,
         context: RequestContext<RoleServer>,
     ) -> Result<CallToolResult, McpError> {
         let client = self.client_for(&context)?;
         update::update_note(&client, &handle, &data)
             .await
-            .map_or_else(api_err, ok_json)
+            .map_or_else(api_err, |outcome| update_result(outcome, response))
     }
 
     #[tool(
@@ -997,13 +1041,17 @@ changed fields (see server instructions)."
     )]
     async fn update_tag(
         &self,
-        Parameters(UpdateInput { handle, data }): Parameters<UpdateInput>,
+        Parameters(UpdateInput {
+            handle,
+            data,
+            response,
+        }): Parameters<UpdateInput>,
         context: RequestContext<RoleServer>,
     ) -> Result<CallToolResult, McpError> {
         let client = self.client_for(&context)?;
         update::update_tag(&client, &handle, &data)
             .await
-            .map_or_else(api_err, ok_json)
+            .map_or_else(api_err, |outcome| update_result(outcome, response))
     }
 
     #[tool(
@@ -1013,13 +1061,17 @@ underlying file itself, use replace_media_file instead."
     )]
     async fn update_media(
         &self,
-        Parameters(UpdateInput { handle, data }): Parameters<UpdateInput>,
+        Parameters(UpdateInput {
+            handle,
+            data,
+            response,
+        }): Parameters<UpdateInput>,
         context: RequestContext<RoleServer>,
     ) -> Result<CallToolResult, McpError> {
         let client = self.client_for(&context)?;
         update::update_media(&client, &handle, &data)
             .await
-            .map_or_else(api_err, ok_json)
+            .map_or_else(api_err, |outcome| update_result(outcome, response))
     }
 
     // ── Delete ──────────────────────────────────────────────────────────────

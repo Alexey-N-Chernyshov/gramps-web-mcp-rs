@@ -316,6 +316,18 @@ fn json_object_or_null_schema(_: &mut schemars::SchemaGenerator) -> schemars::Sc
     schemars::json_schema!({ "type": ["object", "null"] })
 }
 
+// What an `update_*` tool sends back: the fields that changed and the other objects touched
+// (`Summary`), or Gramps Web's own transaction, with every object touched whole, before and
+// after (`Full`). Plain comments on purpose: doc comments would be copied into the schema of
+// each of the ten tools, on top of the one line `UpdateInput::response` already carries.
+#[derive(Deserialize, JsonSchema, Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+pub enum UpdateResponse {
+    #[default]
+    Summary,
+    Full,
+}
+
 #[derive(Deserialize, JsonSchema)]
 pub struct UpdateInput {
     pub handle: String,
@@ -329,6 +341,8 @@ pub struct UpdateInput {
     /// [15, 6, 1867, 0] for June 15, 1867. Use 0 for day/month if unknown.
     #[schemars(schema_with = "json_object_schema")]
     pub data: serde_json::Value,
+    /// "summary" (default): only what changed. "full": each object touched, before and after.
+    pub response: Option<UpdateResponse>,
 }
 
 #[derive(Deserialize, JsonSchema)]
@@ -486,6 +500,26 @@ mod tests {
         let json = r#"{"handle": "abc123", "data": "{\"gramps_id\":\"I0001\"}"}"#;
         let input: UpdateInput = serde_json::from_str(json).unwrap();
         assert!(input.data.is_string(), "deserialized as string, not object");
+    }
+
+    #[test]
+    fn update_input_response_is_optional_and_defaults_to_summary() {
+        let parse = |json: &str| serde_json::from_str::<UpdateInput>(json).map(|i| i.response);
+        let omitted = parse(r#"{"handle": "abc123", "data": {}}"#).unwrap();
+        assert_eq!(omitted, None);
+        assert_eq!(omitted.unwrap_or_default(), UpdateResponse::Summary);
+        // Some clients send `null` for a parameter they leave out.
+        let null = parse(r#"{"handle": "abc123", "data": {}, "response": null}"#).unwrap();
+        assert_eq!(null, None);
+        assert_eq!(
+            parse(r#"{"handle": "abc123", "data": {}, "response": "summary"}"#).unwrap(),
+            Some(UpdateResponse::Summary)
+        );
+        assert_eq!(
+            parse(r#"{"handle": "abc123", "data": {}, "response": "full"}"#).unwrap(),
+            Some(UpdateResponse::Full)
+        );
+        assert!(parse(r#"{"handle": "abc123", "data": {}, "response": "Full"}"#).is_err());
     }
 
     #[test]
