@@ -567,7 +567,10 @@ list_objects + `rules` when you need to combine multiple native Gramps rules.")]
                 ..Default::default()
             })
         } else {
+            // Gramps only shows the text of a date whose modifier is "text only" (6). With
+            // the default modifier (0) the text is stored but the date displays as empty.
             date_text.map(|text| GrampsDate {
+                modifier: Some(serde_json::json!(6)),
                 text: Some(text),
                 ..Default::default()
             })
