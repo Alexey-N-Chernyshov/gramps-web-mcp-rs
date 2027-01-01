@@ -36,3 +36,24 @@ replaced whole, not merged — to change one item, read the list with
 a field (Gramps Web may reject removing a required field — to clear a
 value, send an empty value instead). If `data` includes `handle`, it must
 match the `handle` argument.
+
+`update_*` does not lock the record. On gramps-web-api 3.26 or newer, a
+change made by someone else while the call is writing is detected: the patch
+is applied again to the new version on its own, and an error starting with
+`conflict:` means nothing was written — when it carries the current value of
+a list, rebuild your list from that value and call the tool again. Older
+servers are written to without that check. On any version, a list you send
+replaces whatever was added since you read it: read the record right before
+sending a list.
+
+To attach or detach one thing, use `add_link` / `remove_link` rather than
+sending a whole list through `update_*`: a citation, note, tag, event or
+media on a record, or a child, father or mother on a family. Every other
+entry stays as it is, repeating a call is harmless (`already_present`,
+`not_present`), and several calls at once on the same record are safe. A
+person belongs to a family through the family only: Gramps Web then updates
+the person's `family_list` and `parent_family_list` itself, and
+`update_person` only lets you reorder them. An error starting with `broken
+link:` means the family and the person disagree; it says what was written. An
+error starting with `outcome unknown:` means the link may or may not have
+been written: read the record with `get_object` before trying again.

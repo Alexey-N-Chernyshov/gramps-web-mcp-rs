@@ -15,6 +15,8 @@
 use schemars::JsonSchema;
 use serde::Deserialize;
 
+use crate::tools::link::{LinkOptions, LinkType};
+
 #[derive(JsonSchema, Clone, Copy, Debug, strum::IntoStaticStr)]
 #[serde(rename_all = "lowercase")]
 #[strum(serialize_all = "lowercase")]
@@ -321,14 +323,37 @@ pub struct UpdateInput {
     pub handle: String,
     /// Only the fields to change; everything else on the record is left untouched. Applied
     /// as a JSON Merge Patch (RFC 7396): nested objects merge field-by-field, but a list you
-    /// include (e.g. citation_list, surname_list) replaces the existing value as a whole —
-    /// to add to a list, read it first via get_object and send back the complete list. A
-    /// `null` value removes that field. Must not be empty, and if it includes `handle`, it
-    /// must match the `handle` argument.
+    /// include (e.g. surname_list) replaces the existing value as a whole — read it first
+    /// via get_object and send back the complete list, or use add_link/remove_link for one
+    /// citation, note, tag, event, media or family member. A `null` value removes that
+    /// field. Must not be empty, and if it includes `handle`, it must match the `handle`
+    /// argument.
     /// For dates: "date": {"dateval": [day, month, year, 0], "text": null}, e.g.
     /// [15, 6, 1867, 0] for June 15, 1867. Use 0 for day/month if unknown.
     #[schemars(schema_with = "json_object_schema")]
     pub data: serde_json::Value,
+}
+
+#[derive(Deserialize, JsonSchema, Debug)]
+pub struct AddLinkInput {
+    /// Type of the object that gets the link.
+    pub object_type: ObjectType,
+    pub handle: String,
+    pub link_type: LinkType,
+    /// Handle of the citation, note, tag, event or media; of the person for child, father
+    /// and mother.
+    pub target_handle: String,
+    #[serde(default)]
+    pub options: Option<LinkOptions>,
+}
+
+#[derive(Deserialize, JsonSchema, Debug)]
+pub struct RemoveLinkInput {
+    /// Type of the object that has the link.
+    pub object_type: ObjectType,
+    pub handle: String,
+    pub link_type: LinkType,
+    pub target_handle: String,
 }
 
 #[derive(Deserialize, JsonSchema)]
