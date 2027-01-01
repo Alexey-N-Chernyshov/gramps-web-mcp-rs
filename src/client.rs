@@ -33,9 +33,28 @@ pub enum Error {
     Parse(String),
     #[error("invalid input: {0}")]
     Validation(String),
+    /// The Gramps Web server has no such endpoint or parameter (an older API version).
+    #[error("not supported by this server: {0}")]
+    Unsupported(String),
+    /// A write was refused because the data it relies on changed in the meantime.
+    #[error("{0}")]
+    Conflict(String),
+    /// A write was sent and got no answer: it may or may not have been applied.
+    #[error("{0}")]
+    Unconfirmed(String),
 }
 
 pub type Result<T> = std::result::Result<T, Error>;
+
+/// A response handed back as Gramps Web sent it, whatever its status — see
+/// [`GrampsClient::get_raw`].
+#[derive(Debug)]
+pub struct RawResponse {
+    pub status: u16,
+    /// The `X-Total-Count` header, when present and numeric.
+    pub total_count: Option<u64>,
+    pub body: String,
+}
 
 /// Low-level HTTP client for the Gramps Web REST API.
 #[derive(Clone)]
@@ -256,6 +275,49 @@ impl GrampsClient {
             });
         }
         Ok(())
+    }
+
+    /// GET /api/{path} without interpreting the status. For callers that must tell apart
+    /// answers `get` folds together: every 404 becomes `Error::NotFound` there and its body
+    /// is dropped, which hides whether the object or the endpoint itself is missing.
+    pub async fn get_raw(&self, path: &str) -> Result<RawResponse> {
+        tracing::debug!("GET {path}");
+        let token = self.bearer().await?;
+        let resp = self
+            .http
+            .get(self.url(path))
+            .header("Authorization", format!("Bearer {token}"))
+            .send()
+            .await?;
+        Self::raw(resp).await
+    }
+
+    /// POST /api/{path} with an empty body, without interpreting the status — see `get_raw`.
+    pub async fn post_raw(&self, path: &str) -> Result<RawResponse> {
+        tracing::debug!("POST {path}");
+        let token = self.bearer().await?;
+        let resp = self
+            .http
+            .post(self.url(path))
+            .header("Authorization", format!("Bearer {token}"))
+            .send()
+            .await?;
+        Self::raw(resp).await
+    }
+
+    async fn raw(resp: reqwest::Response) -> Result<RawResponse> {
+        let status = resp.status().as_u16();
+        let total_count = resp
+            .headers()
+            .get("X-Total-Count")
+            .and_then(|v| v.to_str().ok())
+            .and_then(|s| s.parse::<u64>().ok());
+        let body = resp.text().await?;
+        Ok(RawResponse {
+            status,
+            total_count,
+            body,
+        })
     }
 
     async fn parse<T: DeserializeOwned>(&self, resp: reqwest::Response) -> Result<T> {

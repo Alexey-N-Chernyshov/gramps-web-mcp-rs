@@ -225,6 +225,36 @@ pub struct HandleInput {
     pub handle: String,
 }
 
+#[derive(Deserialize, JsonSchema, Debug)]
+pub struct GetHistoryInput {
+    /// With `handle`: only the changes to this one object. A quoted string, one of: "person", "family", "event", "place", "note", "citation", "source", "media", "repository", "tag".
+    pub object_type: Option<ObjectType>,
+    /// With `object_type`: handle of the object whose history to list.
+    pub handle: Option<String>,
+    /// Only changes after this time: a date or date-time, e.g. "2026-03-01" or
+    /// "2026-03-01T14:30:00Z" (UTC unless an offset is given).
+    pub after: Option<String>,
+    /// Only changes before this time, same format as `after`.
+    pub before: Option<String>,
+    /// Only changes made by this Gramps Web user name (Gramps Web API 3.27+).
+    pub user: Option<String>,
+    /// Max entries to return (default 20, max 100).
+    pub limit: Option<u32>,
+    /// Page number (1-based) to go further back. Defaults to 1.
+    pub page: Option<u32>,
+    /// Return this one transaction instead of a list. Cannot be combined with the filters above.
+    pub transaction_id: Option<u64>,
+    /// With `transaction_id`: also list, per object, only the fields that changed, with their
+    /// old and new values.
+    pub detail: Option<bool>,
+}
+
+#[derive(Deserialize, JsonSchema)]
+pub struct TransactionInput {
+    /// Transaction id, as listed by get_history.
+    pub transaction_id: u64,
+}
+
 #[derive(Deserialize, JsonSchema)]
 pub struct DeleteObjectInput {
     /// Required. A quoted string, one of: "person", "family", "event", "place", "note", "citation", "source", "media", "repository", "tag".
@@ -513,6 +543,17 @@ mod tests {
             vec!["object_type"],
             "handle/gramps_id must stay optional in the schema (exactly-one-of is enforced \
              at the handler level), got required: {required:?}"
+        );
+    }
+
+    #[test]
+    fn get_history_schema_requires_nothing() {
+        let schema = schemars::schema_for!(GetHistoryInput);
+        let schema_json = serde_json::to_value(&schema).unwrap();
+        assert!(
+            schema_json.get("required").is_none(),
+            "every get_history argument is optional, got required: {:?}",
+            schema_json.get("required")
         );
     }
 

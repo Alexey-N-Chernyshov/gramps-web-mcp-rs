@@ -23,10 +23,12 @@ Verified against the `gramps-web-api` endpoints the tools call (`require_permiss
 | Delete                                                     | `DeleteObject`                                                 | Editor                      |
 | Merge                                                      | `EditObject` + `DeleteObject`                                  | Editor                      |
 | Media file replace                                         | `EditObject`                                                   | Editor                      |
+| History (get_history, check_undo)                          | `ViewPrivate`                                                  | Member                      |
+| Undo (undo_transaction)                                    | `AddObject` + `EditObject` + `DeleteObject`                    | Editor                      |
 
 ## Recommendations
 
-- Read-only use (`GRAMPS_READONLY=true`) → **Member**. Guest also works, but misses private records.
+- Read-only use (`GRAMPS_READONLY=true`) → **Member**. Guest also works, but misses private records and cannot read the change history.
 - Normal use (create/update/delete/merge) → **Editor**. It covers every write operation the tools perform; nothing here needs Owner or Admin.
 - Never use **Owner** or **Admin** for the MCP account — those add tree- and user-management rights the server never needs, and in static-token mode that power is shared by every client that holds the token.
 

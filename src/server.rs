@@ -20,16 +20,17 @@ use crate::{
     auth::{AuthManager, SyncTokenSource},
     client::GrampsClient,
     config::Config,
-    tools::{create, delete, get, media, merge, query, search, update},
+    tools::{create, delete, get, history, media, merge, query, search, update},
 };
 use base64::Engine as _;
 use http::request::Parts;
 use params::{
     CreateCitationInput, CreateEventInput, CreateFamilyInput, CreateMediaInput, CreateNoteInput,
     CreatePersonInput, CreatePlaceInput, CreateRepositoryInput, CreateSourceInput, CreateTagInput,
-    DeleteObjectInput, GetMediaFileInput, GetObjectInput, HandleInput, HandlePairInput,
-    ListObjectsInput, MergeFamilyInput, MergeInput, MergePersonInput, ObjectTypeInput,
-    ProfileSection, QueryObjectInput, ReplaceMediaFileInput, SearchInput, UpdateInput,
+    DeleteObjectInput, GetHistoryInput, GetMediaFileInput, GetObjectInput, HandleInput,
+    HandlePairInput, ListObjectsInput, MergeFamilyInput, MergeInput, MergePersonInput,
+    ObjectTypeInput, ProfileSection, QueryObjectInput, ReplaceMediaFileInput, SearchInput,
+    TransactionInput, UpdateInput,
 };
 use rmcp::{
     handler::server::{
@@ -155,6 +156,7 @@ const WRITE_TOOLS: &[&str] = &[
     "merge_place",
     "merge_repository",
     "merge_source",
+    "undo_transaction",
 ];
 
 fn ok_json(v: serde_json::Value) -> Result<CallToolResult, McpError> {
@@ -467,6 +469,80 @@ list_objects + `rules` when you need to combine multiple native Gramps rules.")]
     ) -> Result<CallToolResult, McpError> {
         let client = self.client_for(&context)?;
         get::get_tree_info(&client)
+            .await
+            .map_or_else(api_err, ok_json)
+    }
+
+    // ── History ─────────────────────────────────────────────────────────────
+
+    #[tool(description = "\
+List the changes recorded in the tree (transactions), newest first: id, time, user, \
+description and the objects touched. Pass `object_type` and `handle` for the history of one \
+object. Pass `transaction_id` for one transaction, with `detail: true` to see only the \
+fields it changed, old and new values.")]
+    async fn get_history(
+        &self,
+        Parameters(GetHistoryInput {
+            object_type,
+            handle,
+            after,
+            before,
+            user,
+            limit,
+            page,
+            transaction_id,
+            detail,
+        }): Parameters<GetHistoryInput>,
+        context: RequestContext<RoleServer>,
+    ) -> Result<CallToolResult, McpError> {
+        let client = self.client_for(&context)?;
+        let request = match history::resolve_request(history::HistoryArgs {
+            object_type: object_type.map(|t| t.as_str()),
+            handle,
+            after,
+            before,
+            user,
+            limit,
+            page,
+            transaction_id,
+            detail,
+        }) {
+            Ok(request) => request,
+            Err(msg) => return Ok(CallToolResult::error(vec![ContentBlock::text(msg)])),
+        };
+        history::get_history(&client, request)
+            .await
+            .map_or_else(api_err, ok_json)
+    }
+
+    #[tool(description = "\
+Check whether a transaction (id from get_history) can be undone, without changing \
+anything: lists the conflicts, i.e. the objects changed again since, that would make \
+undo_transaction refuse. `can_undo` is \"unknown\" for the rare transaction the check \
+cannot judge (see its `hint`).")]
+    async fn check_undo(
+        &self,
+        Parameters(TransactionInput { transaction_id }): Parameters<TransactionInput>,
+        context: RequestContext<RoleServer>,
+    ) -> Result<CallToolResult, McpError> {
+        let client = self.client_for(&context)?;
+        history::check_undo(&client, transaction_id)
+            .await
+            .map_or_else(api_err, ok_json)
+    }
+
+    #[tool(description = "\
+Undo one transaction (id from get_history): every object it touched goes back to its \
+state before it. Refuses, writing nothing, if any of them was changed again since (see \
+check_undo), or if the transaction has no recorded changes (an import). The undo is \
+recorded as a new transaction.")]
+    async fn undo_transaction(
+        &self,
+        Parameters(TransactionInput { transaction_id }): Parameters<TransactionInput>,
+        context: RequestContext<RoleServer>,
+    ) -> Result<CallToolResult, McpError> {
+        let client = self.client_for(&context)?;
+        history::undo_transaction(&client, transaction_id, history::TASK_POLL_DELAYS)
             .await
             .map_or_else(api_err, ok_json)
     }
@@ -1387,13 +1463,16 @@ const GOQL_REFERENCE: &str = include_str!("resources/goql_reference.md");
 const RULES_REFERENCE: &str = include_str!("resources/rules_reference.md");
 const INSTRUCTIONS: &str = include_str!("resources/instructions.md");
 
-const WRITE_GUIDANCE: &str = "\nBefore merge_* or delete_object, show the user what will \
-change and wait for confirmation. Prefer merge_* over delete_object + create for duplicate \
-records. When adding a fact (event, name, attribute), attach a source or citation if one is \
-available.";
+const WRITE_GUIDANCE: &str = "\nBefore merge_*, delete_object or undo_transaction, show the \
+user what will change and wait for confirmation. Prefer merge_* over delete_object + create \
+for duplicate records. When adding a fact (event, name, attribute), attach a source or \
+citation if one is available. To take back a wrong write, prefer undo_transaction over \
+rebuilding the record by hand: find the transaction with get_history, show the user its \
+`detail`, and undo the newest change to an object first.";
 
-const READONLY_NOTICE: &str = "\nThis server is in read-only mode: create/update/delete/merge \
-tools are not published. If asked to change data, say so instead of retrying a write call.";
+const READONLY_NOTICE: &str = "\nThis server is in read-only mode: \
+create/update/delete/merge/undo tools are not published. If asked to change data, say so \
+instead of retrying a write call.";
 
 // See the WORKAROUND comment on list_tools above.
 fn fix_schema(v: &mut serde_json::Value) {
@@ -1439,6 +1518,9 @@ mod tests {
             "get_object",
             "list_objects",
             "delete_object",
+            "get_history",
+            "check_undo",
+            "undo_transaction",
         ] {
             assert!(
                 full_text.contains(name),

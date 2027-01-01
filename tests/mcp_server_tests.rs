@@ -42,7 +42,7 @@ async fn list_tools_returns_all_tools_with_valid_descriptions_and_schemas() {
     let harness = McpHarness::new(test_config(false)).await;
     let tools = harness.list_tools().await;
 
-    assert_eq!(tools.len(), 44, "expected all 44 tools, got: {tools:?}");
+    assert_eq!(tools.len(), 47, "expected all 47 tools, got: {tools:?}");
 
     for tool in &tools {
         assert!(
@@ -95,8 +95,16 @@ async fn readonly_mode_hides_write_tools() {
         "readonly mode should hide merge_person, got: {names:?}"
     );
     assert!(
+        !names.contains(&"undo_transaction"),
+        "readonly mode should hide undo_transaction, got: {names:?}"
+    );
+    assert!(
         names.contains(&"get_object"),
         "readonly mode should still publish read tools, got: {names:?}"
+    );
+    assert!(
+        names.contains(&"get_history") && names.contains(&"check_undo"),
+        "readonly mode should still publish the history read tools, got: {names:?}"
     );
     assert!(
         names.contains(&"search"),
@@ -105,6 +113,15 @@ async fn readonly_mode_hides_write_tools() {
 
     // Hidden, not just unlisted: calling it directly is rejected too.
     let error = expect_error_text(harness.call("create_person", json!({})).await);
+    assert!(
+        error.contains("tool not found"),
+        "calling a readonly-hidden tool should be rejected, got: {error}"
+    );
+    let error = expect_error_text(
+        harness
+            .call("undo_transaction", json!({"transaction_id": 1}))
+            .await,
+    );
     assert!(
         error.contains("tool not found"),
         "calling a readonly-hidden tool should be rejected, got: {error}"
@@ -125,6 +142,43 @@ async fn list_objects_requires_object_type() {
     let harness = McpHarness::new(test_config(false)).await;
     let error = expect_error_text(harness.call("list_objects", json!({})).await);
     assert!(error.contains("object_type"), "got: {error}");
+}
+
+#[tokio::test]
+async fn get_history_rejects_inconsistent_arguments() {
+    let harness = McpHarness::new(test_config(false)).await;
+
+    let error = expect_error_text(harness.call("get_history", json!({"detail": true})).await);
+    assert!(error.contains("transaction_id"), "got: {error}");
+
+    let error = expect_error_text(
+        harness
+            .call("get_history", json!({"transaction_id": 3, "limit": 5}))
+            .await,
+    );
+    assert!(error.contains("alone"), "got: {error}");
+
+    let error = expect_error_text(harness.call("get_history", json!({"handle": "H1"})).await);
+    assert!(error.contains("object_type"), "got: {error}");
+
+    let error = expect_error_text(
+        harness
+            .call("get_history", json!({"after": "yesterday"}))
+            .await,
+    );
+    assert!(
+        error.contains("`after`") && error.contains("yesterday"),
+        "got: {error}"
+    );
+}
+
+#[tokio::test]
+async fn undo_tools_require_a_transaction_id() {
+    let harness = McpHarness::new(test_config(false)).await;
+    for tool in ["check_undo", "undo_transaction"] {
+        let error = expect_error_text(harness.call(tool, json!({})).await);
+        assert!(error.contains("transaction_id"), "{tool} got: {error}");
+    }
 }
 
 #[tokio::test]
