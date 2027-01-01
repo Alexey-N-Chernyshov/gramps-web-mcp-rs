@@ -13,6 +13,7 @@
 // limitations under the License.
 
 pub mod create;
+pub mod date;
 pub mod delete;
 pub mod get;
 pub mod media;

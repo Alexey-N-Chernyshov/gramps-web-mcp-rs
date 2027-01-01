@@ -63,6 +63,18 @@ pub struct CreatePersonRequest {
     pub citation_list: Option<Vec<Handle>>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub event_ref_list: Option<Vec<serde_json::Value>>,
+    /// Index in `event_ref_list` of the person's birth; Gramps Web does not derive it on
+    /// creation, and a profile shows no birth without it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub birth_ref_index: Option<i32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub death_ref_index: Option<i32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub alternate_names: Option<Vec<PersonName>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub media_list: Option<Vec<serde_json::Value>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub tag_list: Option<Vec<Handle>>,
 }
 
 #[cfg(test)]

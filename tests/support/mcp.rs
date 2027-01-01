@@ -139,9 +139,9 @@ impl McpHarness {
 
 /// Asserts `result` succeeded both at the protocol level and as a tool result, and returns
 /// the raw text of its first content block. Most tools reply with one JSON-bearing block
-/// (use [`expect_ok`] for those); `create_*` and `delete_object`/`merge_*` reply with a plain
-/// sentence instead ("Created person with handle: ...", "Deleted person ...", "Merged person
-/// ... into ...") — this is the one to use for those.
+/// (use [`expect_ok`] for those); `delete_object`/`merge_*` reply with a plain sentence
+/// instead ("Deleted person ...", "Merged person ... into ..."), and so does the first block
+/// of `create_*` ("Created person with handle: ...") — this is the one to use for those.
 #[allow(dead_code)]
 pub fn expect_success(result: Result<CallToolResult, ServiceError>) -> String {
     let result = result.expect("call_tool should succeed at the protocol level");
@@ -168,8 +168,9 @@ pub fn expect_ok(result: Result<CallToolResult, ServiceError>) -> serde_json::Va
     serde_json::from_str(&text).expect("tool result text should be valid JSON")
 }
 
-/// For any `create_*` tool: asserts success and extracts the handle from its
-/// "Created ... with handle: <handle>" reply.
+/// For any `create_*` tool: asserts success and extracts the handle from the
+/// "Created ... with handle: <handle>" sentence of its first content block. The JSON of the
+/// second block is read by [`expect_created`].
 #[allow(dead_code)]
 pub fn expect_created_handle(result: Result<CallToolResult, ServiceError>) -> String {
     let text = expect_success(result);
@@ -178,6 +179,31 @@ pub fn expect_created_handle(result: Result<CallToolResult, ServiceError>) -> St
         .expect("expected '...handle: <handle>' in the response text")
         .trim()
         .to_string()
+}
+
+/// For any `create_*` tool: asserts success and returns its two content blocks, the
+/// sentence and the parsed JSON (`handle`, `gramps_id`, `object_type`).
+#[allow(dead_code)]
+pub fn expect_created(result: Result<CallToolResult, ServiceError>) -> (String, serde_json::Value) {
+    let result = result.expect("call_tool should succeed at the protocol level");
+    assert_ne!(
+        result.is_error,
+        Some(true),
+        "expected a successful tool result, got an error result: {result:?}"
+    );
+    let texts: Vec<&str> = result
+        .content
+        .iter()
+        .filter_map(|c| c.as_text())
+        .map(|t| t.text.as_str())
+        .collect();
+    assert_eq!(
+        texts.len(),
+        2,
+        "expected a sentence and a JSON block: {texts:?}"
+    );
+    let summary = serde_json::from_str(texts[1]).expect("second block should be valid JSON");
+    (texts[0].to_string(), summary)
 }
 
 /// For `get_media_file`: asserts success and returns (the JSON summary block, the decoded

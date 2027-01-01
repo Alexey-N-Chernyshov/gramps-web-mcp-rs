@@ -26,5 +26,7 @@ pub struct CreateSourceRequest {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub abbrev: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
+    pub reporef_list: Option<Vec<serde_json::Value>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub note_list: Option<Vec<Handle>>,
 }

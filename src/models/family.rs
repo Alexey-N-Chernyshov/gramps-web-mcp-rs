@@ -23,8 +23,13 @@ pub struct CreateFamilyRequest {
     pub mother_handle: Option<Handle>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub child_ref_list: Option<Vec<serde_json::Value>>,
-    #[serde(skip_serializing_if = "Option::is_none")]
+    // Gramps names the key `type`: `family_rel_type` is refused as an unknown Family key.
+    #[serde(rename = "type", skip_serializing_if = "Option::is_none")]
     pub family_rel_type: Option<serde_json::Value>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub event_ref_list: Option<Vec<serde_json::Value>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub citation_list: Option<Vec<Handle>>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub note_list: Option<Vec<Handle>>,
 }

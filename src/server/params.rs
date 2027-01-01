@@ -15,6 +15,11 @@
 use schemars::JsonSchema;
 use serde::Deserialize;
 
+use crate::tools::{
+    create,
+    date::{compact, DateParam},
+};
+
 #[derive(JsonSchema, Clone, Copy, Debug, strum::IntoStaticStr)]
 #[serde(rename_all = "lowercase")]
 #[strum(serialize_all = "lowercase")]
@@ -233,38 +238,169 @@ pub struct DeleteObjectInput {
     pub handle: String,
 }
 
+// A person's or family's link to one of its events. (A plain comment: a doc comment on an
+// inlined type is published as a description wherever it is used.)
+#[derive(Deserialize, JsonSchema)]
+#[schemars(inline, transform = compact)]
+pub struct EventRefInput {
+    pub handle: String,
+    pub role: Option<String>,
+}
+
+impl From<EventRefInput> for create::EventLink {
+    fn from(input: EventRefInput) -> Self {
+        Self {
+            handle: input.handle,
+            role: input.role,
+        }
+    }
+}
+
+#[derive(Deserialize, JsonSchema)]
+#[schemars(inline, transform = compact)]
+pub struct NameInput {
+    pub first_name: Option<String>,
+    pub surname: Option<String>,
+    pub surname_prefix: Option<String>,
+    /// "Also Known As" (default), "Married Name", "Birth Name" or custom
+    pub name_type: Option<String>,
+}
+
+impl From<NameInput> for create::NameSpec {
+    fn from(input: NameInput) -> Self {
+        Self {
+            first_name: input.first_name,
+            surname: input.surname,
+            surname_prefix: input.surname_prefix,
+            name_type: input.name_type,
+        }
+    }
+}
+
+fn into_vec<T, U: From<T>>(items: Option<Vec<T>>) -> Vec<U> {
+    items.unwrap_or_default().into_iter().map(U::from).collect()
+}
+
 #[derive(Deserialize, JsonSchema)]
 pub struct CreatePersonInput {
     pub first_name: Option<String>,
     pub surname: Option<String>,
+    /// e.g. "de", "van der"
+    pub surname_prefix: Option<String>,
     /// Gender: 0=female, 1=male, 2=unknown, 3=other
     pub gender: Option<i32>,
+    /// Other names: married name, variant spelling
+    pub alternate_names: Option<Vec<NameInput>>,
+    /// Existing events to attach; role defaults to "Primary". The first primary Birth and
+    /// Death become the person's birth and death.
+    pub events: Option<Vec<EventRefInput>>,
+    pub citation_handles: Option<Vec<String>>,
+    pub note_handles: Option<Vec<String>>,
+    pub media_handles: Option<Vec<String>>,
+    pub tag_handles: Option<Vec<String>>,
+}
+
+impl From<CreatePersonInput> for create::PersonSpec {
+    fn from(input: CreatePersonInput) -> Self {
+        Self {
+            name: create::NameSpec {
+                first_name: input.first_name,
+                surname: input.surname,
+                surname_prefix: input.surname_prefix,
+                name_type: None,
+            },
+            gender: input.gender,
+            alternate_names: into_vec(input.alternate_names),
+            events: into_vec(input.events),
+            citation_handles: input.citation_handles.unwrap_or_default(),
+            note_handles: input.note_handles.unwrap_or_default(),
+            media_handles: input.media_handles.unwrap_or_default(),
+            tag_handles: input.tag_handles.unwrap_or_default(),
+        }
+    }
 }
 
 #[derive(Deserialize, JsonSchema)]
 pub struct CreateFamilyInput {
     pub father_handle: Option<String>,
     pub mother_handle: Option<String>,
+    /// "Married", "Unmarried", "Civil Union", "Unknown" (default) or custom
+    pub relationship_type: Option<String>,
+    pub child_handles: Option<Vec<String>>,
+    /// Existing events to attach, e.g. the marriage; role defaults to "Family".
+    pub events: Option<Vec<EventRefInput>>,
+    pub citation_handles: Option<Vec<String>>,
+}
+
+impl From<CreateFamilyInput> for create::FamilySpec {
+    fn from(input: CreateFamilyInput) -> Self {
+        Self {
+            father_handle: input.father_handle,
+            mother_handle: input.mother_handle,
+            relationship_type: input.relationship_type,
+            child_handles: input.child_handles.unwrap_or_default(),
+            events: into_vec(input.events),
+            citation_handles: input.citation_handles.unwrap_or_default(),
+        }
+    }
 }
 
 #[derive(Deserialize, JsonSchema)]
 pub struct CreateEventInput {
     pub event_type: String,
     pub description: Option<String>,
-    /// Structured date as [day, month, year]. Use 0 for unknown parts, e.g. [0, 0, 1867] for
-    /// year-only, [7, 11, 1867] for 7 November 1867. Preferred over date_text — enables sorting
-    /// and filtering.
-    pub date: Option<[i32; 3]>,
-    /// Free-text date for approximate or unparsable dates, e.g. "circa 1850". Ignored if date
+    /// [day, month, year], 0 for unknown, or an object, e.g. {"year": 1850, "modifier":
+    /// "about", "quality": "estimated"}, {"year": 1848, "modifier": "range", "end_year": 1852}.
+    /// French Republican: month 1-13.
+    #[serde(default)]
+    #[schemars(with = "DateParam")]
+    pub date: Option<DateParam>,
+    /// Free-text date that fits no structure; cannot be sorted or filtered. Ignored if date
     /// is provided.
     pub date_text: Option<String>,
     pub place_handle: Option<String>,
+    pub citation_handles: Option<Vec<String>>,
+    pub note_handles: Option<Vec<String>>,
+}
+
+impl From<CreateEventInput> for create::EventSpec {
+    fn from(input: CreateEventInput) -> Self {
+        Self {
+            event_type: input.event_type,
+            description: input.description,
+            date: input.date,
+            date_text: input.date_text,
+            place_handle: input.place_handle,
+            citation_handles: input.citation_handles.unwrap_or_default(),
+            note_handles: input.note_handles.unwrap_or_default(),
+        }
+    }
 }
 
 #[derive(Deserialize, JsonSchema)]
 pub struct CreatePlaceInput {
     pub title: String,
     pub place_type: Option<String>,
+    /// Decimal degrees; needs longitude
+    pub latitude: Option<f64>,
+    pub longitude: Option<f64>,
+    /// Handle of the place this one is part of
+    pub enclosed_by: Option<String>,
+    /// Postal or administrative code
+    pub code: Option<String>,
+}
+
+impl From<CreatePlaceInput> for create::PlaceSpec {
+    fn from(input: CreatePlaceInput) -> Self {
+        Self {
+            title: input.title,
+            place_type: input.place_type,
+            latitude: input.latitude,
+            longitude: input.longitude,
+            enclosed_by: input.enclosed_by,
+            code: input.code,
+        }
+    }
 }
 
 #[derive(Deserialize, JsonSchema)]
@@ -272,12 +408,42 @@ pub struct CreateSourceInput {
     pub title: String,
     pub author: Option<String>,
     pub pubinfo: Option<String>,
+    pub abbrev: Option<String>,
+    pub repository_handle: Option<String>,
+    /// The source's number in that repository
+    pub call_number: Option<String>,
+    pub note_handles: Option<Vec<String>>,
+}
+
+impl From<CreateSourceInput> for create::SourceSpec {
+    fn from(input: CreateSourceInput) -> Self {
+        Self {
+            title: input.title,
+            author: input.author,
+            pubinfo: input.pubinfo,
+            abbrev: input.abbrev,
+            repository_handle: input.repository_handle,
+            call_number: input.call_number,
+            note_handles: input.note_handles.unwrap_or_default(),
+        }
+    }
 }
 
 #[derive(Deserialize, JsonSchema)]
 pub struct CreateNoteInput {
     pub text: String,
     pub note_type: Option<String>,
+    pub tag_handles: Option<Vec<String>>,
+}
+
+impl From<CreateNoteInput> for create::NoteSpec {
+    fn from(input: CreateNoteInput) -> Self {
+        Self {
+            text: input.text,
+            note_type: input.note_type,
+            tag_handles: input.tag_handles.unwrap_or_default(),
+        }
+    }
 }
 
 /// survivor_handle (phoenix) survives; duplicate_handle (titanic) is deleted.
@@ -348,6 +514,27 @@ pub struct CreateTagInput {
 pub struct CreateCitationInput {
     pub source_handle: String,
     pub page: Option<String>,
+    /// 0 very low to 4 very high; default 2
+    pub confidence: Option<i32>,
+    /// Same forms as create_event's date
+    #[serde(default)]
+    #[schemars(with = "DateParam")]
+    pub date: Option<DateParam>,
+    pub note_handles: Option<Vec<String>>,
+    pub media_handles: Option<Vec<String>>,
+}
+
+impl From<CreateCitationInput> for create::CitationSpec {
+    fn from(input: CreateCitationInput) -> Self {
+        Self {
+            source_handle: input.source_handle,
+            page: input.page,
+            confidence: input.confidence,
+            date: input.date,
+            note_handles: input.note_handles.unwrap_or_default(),
+            media_handles: input.media_handles.unwrap_or_default(),
+        }
+    }
 }
 
 #[derive(Deserialize, JsonSchema)]

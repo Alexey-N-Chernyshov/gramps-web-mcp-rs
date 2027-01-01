@@ -5,8 +5,9 @@ and may reference a place; citations attach to a person/family/event/etc.
 and reference a source.
 
 Most tools take or return `handle` (the stable internal ID; create_* tools
-return one). `get_object` also accepts `gramps_id` (the human-readable ID,
-e.g. I0001) as an alternative lookup key for a single object.
+return it, with the `gramps_id`). `get_object` also accepts `gramps_id` (the
+human-readable ID, e.g. I0001) as an alternative lookup key for a single
+object.
 
 To find records: use `search` for full-text lookup; `list_objects` for
 native Gramps filter rules (relationship, ancestor/descendant, tag-based,
@@ -24,6 +25,21 @@ over full objects. Once you have a `handle` or `gramps_id`, read the full
 record with `get_object`. When you need several already-known objects
 (e.g. the parents of a list of families), use `list_objects`'s `handles`
 in one call instead of a series of `get_object` calls.
+
+Create referenced records first (source, citation, note, place, event, then
+person, then family) and pass their handles to the next `create_*` call
+(`events`, `*_handles`, `enclosed_by`): one call per record, no `update_*`
+afterwards.
+
+Dates: `create_event` and `create_citation` take `date` as `[day, month,
+year]` (0 = unknown) or as an object with `modifier`, `quality`, `calendar`
+and `end_*` (the second date of a range or span). Enter a date in the
+calendar of the record: a French Republican date as such, not converted. In
+`update_*` data a date is the raw Gramps structure: `dateval` is `[day,
+month, year, false]`, or eight values (start, then end) with `modifier` 4
+(range) or 5 (span); other `modifier`: 1 before, 2 after, 3 about, 6 text
+only (shows `text`), 7 from, 8 to; `quality`: 1 estimated, 2 calculated;
+`calendar`: 1 Julian, 3 French Republican.
 
 `update_*` tools apply `data` as a JSON Merge Patch (RFC 7396): pass in only
 the fields you want to change, and every other field already on the record
