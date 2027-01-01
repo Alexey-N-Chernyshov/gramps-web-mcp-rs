@@ -85,6 +85,41 @@ async fn event_round_trip() {
 }
 
 #[tokio::test]
+async fn event_with_a_text_date_shows_the_text() {
+    let fixture = TestFixture::new().await;
+    let harness =
+        McpHarness::connect(&fixture.base_url, &fixture.username, common::TEST_PASS).await;
+
+    let handle = expect_created_handle(
+        harness
+            .call(
+                "create_event",
+                json!({"event_type": "Birth", "date_text": "circa 1850"}),
+            )
+            .await,
+    );
+
+    let event = expect_ok(
+        harness
+            .call(
+                "get_object",
+                json!({
+                    "object_type": "event",
+                    "handle": handle,
+                    "strip": false,
+                    "profile": ["self"],
+                }),
+            )
+            .await,
+    );
+    assert_eq!(event["date"]["text"], json!("circa 1850"));
+    // What Gramps Web displays for the event. It only shows the text of a date whose
+    // modifier is 6 ("text only").
+    assert_eq!(event["profile"]["date"], json!("circa 1850"));
+    assert_eq!(event["date"]["modifier"], json!(6));
+}
+
+#[tokio::test]
 async fn place_round_trip() {
     let fixture = TestFixture::new().await;
     let harness =
