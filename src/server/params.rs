@@ -213,6 +213,52 @@ pub struct QueryObjectInput {
     pub count: Option<bool>,
 }
 
+/// A point in time, as a number or as text.
+#[derive(Deserialize, JsonSchema, Debug)]
+#[serde(untagged)]
+pub enum ChangedSince {
+    /// Unix seconds, like an object's `change`.
+    Seconds(i64),
+    /// ISO 8601 date or date-time, e.g. "2026-03-01" or "2026-03-01T14:00:00Z".
+    Text(String),
+}
+
+/// The names come from the checks themselves, so the schema cannot drift from them.
+fn integrity_checks_schema(_: &mut schemars::SchemaGenerator) -> schemars::Schema {
+    let names: Vec<&str> = crate::tools::integrity::Check::ALL
+        .iter()
+        .map(|check| check.name())
+        .collect();
+    schemars::json_schema!({
+        "type": ["array", "null"],
+        "items": { "type": "string", "enum": names }
+    })
+}
+
+#[derive(Deserialize, JsonSchema, Debug)]
+pub struct CheckIntegrityInput {
+    /// Report only findings that involve one of these objects (handles, any type). Omit
+    /// for the whole tree.
+    pub handles: Option<Vec<String>>,
+    /// Report only findings that involve an object changed at or after this time: Unix
+    /// seconds (an object's `change`), or an ISO 8601 date or date-time (UTC unless it
+    /// has an offset), e.g. "2026-03-01T14:00:00Z".
+    pub changed_since: Option<ChangedSince>,
+    /// Checks to run. Omit for all; fewer checks read fewer object types.
+    #[serde(default)]
+    #[schemars(schema_with = "integrity_checks_schema")]
+    pub checks: Option<Vec<String>>,
+    /// Max findings returned (default 50, max 1000; 0 for counts only). Counts per check
+    /// are complete whatever the limit.
+    pub limit: Option<u32>,
+    /// Also run Gramps Web's own genealogical checks (impossible ages, marriage before
+    /// birth, ...). Reported apart, under `verify`.
+    pub verify: Option<bool>,
+    /// `task_id` of a verification an earlier call left running: fetch its result, and
+    /// run nothing else. `handles` still narrows it; `changed_since` cannot be combined.
+    pub verify_task_id: Option<String>,
+}
+
 #[derive(Deserialize, JsonSchema, Debug)]
 pub struct ObjectTypeInput {
     /// Required. A quoted string, one of: "person", "family", "event", "place", "note", "citation", "source", "media", "repository".
@@ -498,6 +544,37 @@ mod tests {
             Some("object"),
             "data field schema must constrain type to 'object', got: {data_schema}"
         );
+    }
+
+    #[test]
+    fn check_integrity_takes_no_required_argument_and_lists_its_checks() {
+        let schema = schemars::schema_for!(CheckIntegrityInput);
+        let schema_json = serde_json::to_value(&schema).unwrap();
+        assert!(
+            schema_json.get("required").is_none(),
+            "every argument must stay optional, got: {}",
+            schema_json["required"]
+        );
+        let names = schema_json["properties"]["checks"]["items"]["enum"]
+            .as_array()
+            .unwrap();
+        assert_eq!(names.len(), crate::tools::integrity::Check::ALL.len());
+        assert!(names.contains(&serde_json::json!("family_backlinks")));
+    }
+
+    #[test]
+    fn check_integrity_changed_since_accepts_a_number_or_text() {
+        let input: CheckIntegrityInput =
+            serde_json::from_str(r#"{"changed_since": 1767225600}"#).unwrap();
+        assert!(matches!(
+            input.changed_since,
+            Some(ChangedSince::Seconds(1_767_225_600))
+        ));
+        let input: CheckIntegrityInput =
+            serde_json::from_str(r#"{"changed_since": "2026-01-01"}"#).unwrap();
+        assert!(matches!(input.changed_since, Some(ChangedSince::Text(t)) if t == "2026-01-01"));
+        let input: CheckIntegrityInput = serde_json::from_str("{}").unwrap();
+        assert!(input.changed_since.is_none() && input.checks.is_none());
     }
 
     #[test]

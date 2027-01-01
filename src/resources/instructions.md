@@ -36,3 +36,18 @@ replaced whole, not merged — to change one item, read the list with
 a field (Gramps Web may reject removing a required field — to clear a
 value, send an empty value instead). If `data` includes `handle`, it must
 match the `handle` argument.
+
+`check_integrity` reads the tree and reports what does not hold together
+(family links that are not mutual, handles that point to nothing, a person
+twice in a family, duplicates, empty or unused records). It never changes
+anything. Run it after a batch of writes, with `changed_since` (when the
+batch started) or `handles` to report only on what you touched: counts per
+check come first, then findings with the objects involved and a `fix`.
+A scoped run is not a clean bill for the tree: an edit can break an object
+it did not touch (removing an event from a person leaves the event unused),
+and `outside_scope` counts the findings the scope left out. Apply a `fix`
+with the calls it names, in the order it gives, then run the check again.
+The tree is not locked while it is read: if someone else may be writing,
+run the check again before applying a fix, and apply it only if the finding
+is still there. A check listed under `skipped` or `truncated` did not
+report everything: read the reason before calling the tree sound.

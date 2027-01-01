@@ -42,7 +42,7 @@ async fn list_tools_returns_all_tools_with_valid_descriptions_and_schemas() {
     let harness = McpHarness::new(test_config(false)).await;
     let tools = harness.list_tools().await;
 
-    assert_eq!(tools.len(), 44, "expected all 44 tools, got: {tools:?}");
+    assert_eq!(tools.len(), 45, "expected all 45 tools, got: {tools:?}");
 
     for tool in &tools {
         assert!(
@@ -101,6 +101,10 @@ async fn readonly_mode_hides_write_tools() {
     assert!(
         names.contains(&"search"),
         "readonly mode should still publish read tools, got: {names:?}"
+    );
+    assert!(
+        names.contains(&"check_integrity"),
+        "readonly mode should still publish the integrity check, got: {names:?}"
     );
 
     // Hidden, not just unlisted: calling it directly is rejected too.
