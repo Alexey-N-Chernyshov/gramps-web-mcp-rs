@@ -16,6 +16,7 @@
 - [Configuration](configuration.md) — environment variables.
 - [Endpoints](endpoints.md) — every HTTP route the server exposes.
 - [Gramps Web roles](roles.md) — role permissions and the minimum role per tool group.
+- [`create_records`](create-records.md) — several linked records in one transaction, safe to repeat: input, statuses, limits.
 - Tool reference — coming soon.
 
 ## Explanation

@@ -19,10 +19,13 @@ Verified against the `gramps-web-api` endpoints the tools call (`require_permiss
 | ---------------------------------------------------------- | -------------------------------------------------------------- | --------------------------- |
 | Read (search, get, query, timelines, relations, tree info) | none for public data; `ViewPrivate` to see private records too | Member (to read everything) |
 | Create                                                     | `AddObject`                                                    | Contributor                 |
+| `create_records` with a family or with `attach`            | `AddObject` + `EditObject`                                     | Editor                      |
 | Update                                                     | `EditObject`                                                   | Editor                      |
 | Delete                                                     | `DeleteObject`                                                 | Editor                      |
 | Merge                                                      | `EditObject` + `DeleteObject`                                  | Editor                      |
 | Media file replace                                         | `EditObject`                                                   | Editor                      |
+
+Creating a family also writes `family_list` / `parent_family_list` on its members, which Gramps Web counts as an edit: `create_records` with a family in `records` is refused as a whole (403, nothing written) for a Contributor, and so is each `attach` entry. Without either, `create_records` needs `AddObject` only.
 
 ## Recommendations
 

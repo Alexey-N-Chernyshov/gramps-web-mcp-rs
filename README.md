@@ -17,6 +17,7 @@ Built with three priorities: efficiency in every sense (small footprint, low tok
 
 - Apache-2.0 licensed.
 - Full CRUD for every Gramps object type (person, family, event, place, source, citation, repository, note, media, tag), plus merge for every type Gramps itself supports merging on.
+- A whole register entry (source, citation, place, events, people, families) in one all-or-nothing call that is safe to repeat after an error: [`create_records`](docs/create-records.md).
 - Structured queries: GOQL expressions and Gramps' own native filter rules — not just free-text search.
 - Per-user OAuth 2.1 (Authorization Code + PKCE + Dynamic Client Registration) or a static bearer token, for the HTTP transport.
 - Read-only mode that exposes only read tools.
@@ -26,6 +27,8 @@ See the wiki's [Alternatives](https://github.com/Alexey-N-Chernyshov/gramps-web-
 ## Requirements
 
 Gramps Web 26.10.0 or newer (gramps-web-api 3.23+).
+
+`update_*` tools detect a concurrent edit of the same record (`If-Match`) from gramps-web-api 3.26 on. Older servers are updated without that check.
 
 ## Get started
 
