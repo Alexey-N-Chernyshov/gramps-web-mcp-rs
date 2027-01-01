@@ -20,16 +20,17 @@ use crate::{
     auth::{AuthManager, SyncTokenSource},
     client::GrampsClient,
     config::Config,
-    tools::{create, delete, get, media, merge, query, search, update},
+    tools::{create, delete, get, link, media, merge, query, search, update},
 };
 use base64::Engine as _;
 use http::request::Parts;
 use params::{
-    CreateCitationInput, CreateEventInput, CreateFamilyInput, CreateMediaInput, CreateNoteInput,
-    CreatePersonInput, CreatePlaceInput, CreateRepositoryInput, CreateSourceInput, CreateTagInput,
-    DeleteObjectInput, GetMediaFileInput, GetObjectInput, HandleInput, HandlePairInput,
-    ListObjectsInput, MergeFamilyInput, MergeInput, MergePersonInput, ObjectTypeInput,
-    ProfileSection, QueryObjectInput, ReplaceMediaFileInput, SearchInput, UpdateInput,
+    AddLinkInput, CreateCitationInput, CreateEventInput, CreateFamilyInput, CreateMediaInput,
+    CreateNoteInput, CreatePersonInput, CreatePlaceInput, CreateRepositoryInput, CreateSourceInput,
+    CreateTagInput, DeleteObjectInput, GetMediaFileInput, GetObjectInput, HandleInput,
+    HandlePairInput, ListObjectsInput, MergeFamilyInput, MergeInput, MergePersonInput,
+    ObjectTypeInput, ProfileSection, QueryObjectInput, RemoveLinkInput, ReplaceMediaFileInput,
+    SearchInput, UpdateInput,
 };
 use rmcp::{
     handler::server::{
@@ -144,6 +145,8 @@ const WRITE_TOOLS: &[&str] = &[
     "update_repository",
     "update_source",
     "update_tag",
+    "add_link",
+    "remove_link",
     "replace_media_file",
     "delete_object",
     "merge_citation",
@@ -1022,6 +1025,63 @@ underlying file itself, use replace_media_file instead."
             .map_or_else(api_err, ok_json)
     }
 
+    // ── Links ───────────────────────────────────────────────────────────────
+
+    #[tool(description = "\
+Add one link to an object without resending its list: a citation, note, tag, event or media \
+on the object, or a child, father or mother on a family (Gramps Web then updates the person; \
+both sides are checked). Every other entry is left as it is. Adding a link that is already \
+there succeeds with status \"already_present\".")]
+    async fn add_link(
+        &self,
+        Parameters(AddLinkInput {
+            object_type,
+            handle,
+            link_type,
+            target_handle,
+            options,
+        }): Parameters<AddLinkInput>,
+        context: RequestContext<RoleServer>,
+    ) -> Result<CallToolResult, McpError> {
+        let client = self.client_for(&context)?;
+        link::add_link(
+            &client,
+            object_type.as_endpoint(),
+            &handle,
+            link_type,
+            &target_handle,
+            &options.unwrap_or_default(),
+        )
+        .await
+        .map_or_else(api_err, ok_json)
+    }
+
+    #[tool(description = "\
+Remove one link from an object: the counterpart of add_link, same `link_type` values. A \
+father or mother is removed only if `target_handle` is that parent. Removing a link that is \
+not there succeeds with status \"not_present\".")]
+    async fn remove_link(
+        &self,
+        Parameters(RemoveLinkInput {
+            object_type,
+            handle,
+            link_type,
+            target_handle,
+        }): Parameters<RemoveLinkInput>,
+        context: RequestContext<RoleServer>,
+    ) -> Result<CallToolResult, McpError> {
+        let client = self.client_for(&context)?;
+        link::remove_link(
+            &client,
+            object_type.as_endpoint(),
+            &handle,
+            link_type,
+            &target_handle,
+        )
+        .await
+        .map_or_else(api_err, ok_json)
+    }
+
     // ── Delete ──────────────────────────────────────────────────────────────
 
     #[tool(description = "\
@@ -1438,6 +1498,8 @@ mod tests {
             "get_rules_reference",
             "get_object",
             "list_objects",
+            "add_link",
+            "remove_link",
             "delete_object",
         ] {
             assert!(

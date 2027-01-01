@@ -201,6 +201,52 @@ fn stale_list_conflict(
     ))
 }
 
+/// The lists in which a person records the families that name them as a parent or as a
+/// child. Gramps Web keeps them in step when a family is written, and stores whatever it is
+/// sent when a person is.
+const PERSON_FAMILY_LISTS: [&str; 2] = ["family_list", "parent_family_list"];
+
+/// The handles of a family list, sorted. `None` if `value` is not a list of strings.
+fn sorted_handles(value: &serde_json::Value) -> Option<Vec<&str>> {
+    let mut handles = value
+        .as_array()?
+        .iter()
+        .map(serde_json::Value::as_str)
+        .collect::<Option<Vec<_>>>()?;
+    handles.sort_unstable();
+    Some(handles)
+}
+
+/// Refuses a patch that would add a family to one of a person's [`PERSON_FAMILY_LISTS`] or
+/// take one out: the family would go on saying otherwise, and the link would be broken on
+/// one side. The same families in another order are accepted: the order is the person's
+/// own (the first is the preferred one in Gramps), and no family says anything about it.
+fn refuse_family_list_change(
+    current: &serde_json::Value,
+    patch: &serde_json::Map<String, serde_json::Value>,
+) -> Result<()> {
+    for list in PERSON_FAMILY_LISTS {
+        let Some(value) = patch.get(list) else {
+            continue;
+        };
+        let stored = current.get(list);
+        let same_families = match (stored.and_then(sorted_handles), sorted_handles(value)) {
+            (Some(stored), Some(sent)) => stored == sent,
+            _ => stored == Some(value),
+        };
+        if !same_families {
+            return Err(Error::Validation(format!(
+                "`{list}` of a person can only be reordered here: Gramps Web derives its \
+                 families from the families themselves, and adding or removing one on the \
+                 person breaks the link on one side. Use add_link or remove_link on the \
+                 family, with link_type \"child\", \"father\" or \"mother\". Nothing was \
+                 written."
+            )));
+        }
+    }
+    Ok(())
+}
+
 /// Read-modify-write a JSON Merge Patch (RFC 7396) onto the object at
 /// `/api/{endpoint}/{handle}`.
 ///
@@ -215,6 +261,9 @@ fn stale_list_conflict(
 /// object. A list in `data` is the exception, since the caller built it from the value it
 /// replaces: if that value is no longer the one first read, the update fails with a
 /// conflict carrying the current list instead of overwriting it.
+///
+/// On a person, a patch that would add a family to `family_list` or `parent_family_list`,
+/// or take one out, is refused (see [`refuse_family_list_change`]).
 async fn update_with_merge(
     client: &GrampsClient,
     endpoint: &str,
@@ -226,6 +275,9 @@ async fn update_with_merge(
     let mut lists_first_read = None;
 
     read_modify_write(client, endpoint, handle, |current| {
+        if endpoint == "people" {
+            refuse_family_list_change(current, patch)?;
+        }
         let now = values_at(current, &lists);
         match &lists_first_read {
             None => lists_first_read = Some(now),
@@ -488,6 +540,53 @@ mod tests {
             paths,
             vec![vec!["primary_name", "surname_list"], vec!["tag_list"]]
         );
+    }
+
+    fn person_of_two_families() -> serde_json::Value {
+        serde_json::json!({
+            "handle": "H1",
+            "family_list": ["F1", "F2"],
+            "parent_family_list": [],
+        })
+    }
+
+    #[test]
+    fn refuses_a_patch_that_adds_or_removes_a_family_of_a_person() {
+        for patch in [
+            serde_json::json!({"family_list": []}),
+            serde_json::json!({"family_list": ["F1"]}),
+            serde_json::json!({"family_list": ["F1", "F2", "F3"]}),
+            serde_json::json!({"family_list": ["F1", "F3"]}),
+            // The same families, but not as many times each.
+            serde_json::json!({"family_list": ["F1", "F1"]}),
+            serde_json::json!({"family_list": ["F1", "F2", "F2"]}),
+            serde_json::json!({"family_list": null}),
+            serde_json::json!({"family_list": "F1"}),
+            serde_json::json!({"family_list": ["F1", 2]}),
+            serde_json::json!({"gender": 1, "parent_family_list": ["F1"]}),
+        ] {
+            let current = person_of_two_families();
+            let err = refuse_family_list_change(&current, patch.as_object().unwrap())
+                .expect_err(&patch.to_string());
+            assert!(matches!(err, Error::Validation(_)), "got: {err:?}");
+            let message = err.to_string();
+            assert!(message.contains("add_link"), "got: {message}");
+            assert!(message.contains("Nothing was written"), "got: {message}");
+        }
+    }
+
+    /// A caller that sends a whole person back, as read, must not be turned away, and
+    /// neither must one that puts another family first.
+    #[test]
+    fn accepts_a_patch_that_keeps_or_reorders_the_families_of_a_person() {
+        for patch in [
+            serde_json::json!({"gender": 1}),
+            serde_json::json!({"family_list": ["F1", "F2"], "parent_family_list": []}),
+            serde_json::json!({"family_list": ["F2", "F1"]}),
+        ] {
+            let current = person_of_two_families();
+            refuse_family_list_change(&current, patch.as_object().unwrap()).unwrap();
+        }
     }
 
     /// What the fake Gramps Web below sends as the ETag of a GET.

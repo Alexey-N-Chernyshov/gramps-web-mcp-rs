@@ -19,7 +19,7 @@ Verified against the `gramps-web-api` endpoints the tools call (`require_permiss
 | ---------------------------------------------------------- | -------------------------------------------------------------- | --------------------------- |
 | Read (search, get, query, timelines, relations, tree info) | none for public data; `ViewPrivate` to see private records too | Member (to read everything) |
 | Create                                                     | `AddObject`                                                    | Contributor                 |
-| Update                                                     | `EditObject`                                                   | Editor                      |
+| Update, add or remove a link                               | `EditObject`                                                   | Editor                      |
 | Delete                                                     | `DeleteObject`                                                 | Editor                      |
 | Merge                                                      | `EditObject` + `DeleteObject`                                  | Editor                      |
 | Media file replace                                         | `EditObject`                                                   | Editor                      |

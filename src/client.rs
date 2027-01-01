@@ -38,6 +38,14 @@ pub enum Error {
     /// was written.
     #[error("conflict: {0}")]
     Conflict(String),
+    /// A family and a person that disagree about each other, as found by `add_link` or
+    /// `remove_link` on reading both again. The message says what the call wrote.
+    #[error("broken link: {0}")]
+    BrokenLink(String),
+    /// A write by `add_link` or `remove_link` that was sent and could not be read back.
+    /// The message says what is known; the link may or may not be stored.
+    #[error("outcome unknown: {0}")]
+    Unconfirmed(String),
 }
 
 impl Error {
