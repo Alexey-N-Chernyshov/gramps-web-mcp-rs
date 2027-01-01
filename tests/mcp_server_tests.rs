@@ -32,6 +32,7 @@
 #[path = "support/mcp.rs"]
 mod mcp;
 
+use gramps_web_mcp_rs::{server::GrampsMcpServer, upload::UploadLinks};
 use mcp::{expect_error_text, test_config, McpHarness};
 use serde_json::json;
 
@@ -42,7 +43,9 @@ async fn list_tools_returns_all_tools_with_valid_descriptions_and_schemas() {
     let harness = McpHarness::new(test_config(false)).await;
     let tools = harness.list_tools().await;
 
-    assert_eq!(tools.len(), 44, "expected all 44 tools, got: {tools:?}");
+    // 46 tools exist; this harness builds the server the way the stdio transport does, which
+    // leaves out the two upload-link tools (see `upload_tools_*` below).
+    assert_eq!(tools.len(), 44, "expected 44 tools, got: {tools:?}");
 
     for tool in &tools {
         assert!(
@@ -95,6 +98,10 @@ async fn readonly_mode_hides_write_tools() {
         "readonly mode should hide merge_person, got: {names:?}"
     );
     assert!(
+        !names.contains(&"create_upload_link") && !names.contains(&"get_upload_status"),
+        "readonly mode should hide the upload-link tools, got: {names:?}"
+    );
+    assert!(
         names.contains(&"get_object"),
         "readonly mode should still publish read tools, got: {names:?}"
     );
@@ -109,6 +116,114 @@ async fn readonly_mode_hides_write_tools() {
         error.contains("tool not found"),
         "calling a readonly-hidden tool should be rejected, got: {error}"
     );
+}
+
+// ── Upload-link tools: HTTP transport only, never in read-only mode ───────
+
+const UPLOAD_TOOLS: [&str; 2] = ["create_upload_link", "get_upload_status"];
+
+fn upload_links() -> UploadLinks {
+    UploadLinks::new(
+        &"https://mcp.example.com"
+            .parse()
+            .expect("static URL should be valid"),
+        50 * 1024 * 1024,
+    )
+}
+
+#[tokio::test]
+async fn upload_tools_are_hidden_over_stdio() {
+    let harness = McpHarness::new(test_config(false)).await;
+    let tools = harness.list_tools().await;
+    let names: Vec<&str> = tools.iter().map(|t| t.name.as_ref()).collect();
+
+    for tool in UPLOAD_TOOLS {
+        assert!(
+            !names.contains(&tool),
+            "stdio should hide {tool}, got: {names:?}"
+        );
+        let error = expect_error_text(harness.call(tool, json!({"ticket": "x"})).await);
+        assert!(
+            error.contains("tool not found"),
+            "calling {tool} over stdio should be rejected, got: {error}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn upload_tools_are_published_once_upload_links_are_enabled() {
+    let server = GrampsMcpServer::new(test_config(false))
+        .expect("test config should build a valid server")
+        .with_upload_links(upload_links());
+    let harness = McpHarness::serve(server).await;
+    let tools = harness.list_tools().await;
+    let names: Vec<&str> = tools.iter().map(|t| t.name.as_ref()).collect();
+
+    assert_eq!(tools.len(), 46, "expected all 46 tools, got: {names:?}");
+    for tool in UPLOAD_TOOLS {
+        assert!(names.contains(&tool), "missing {tool}, got: {names:?}");
+    }
+}
+
+#[tokio::test]
+async fn upload_tools_stay_hidden_in_readonly_mode_even_with_upload_links() {
+    let server = GrampsMcpServer::new(test_config(true))
+        .expect("test config should build a valid server")
+        .with_upload_links(upload_links());
+    let harness = McpHarness::serve(server).await;
+    let tools = harness.list_tools().await;
+    let names: Vec<&str> = tools.iter().map(|t| t.name.as_ref()).collect();
+
+    for tool in UPLOAD_TOOLS {
+        assert!(
+            !names.contains(&tool),
+            "readonly mode should hide {tool}, got: {names:?}"
+        );
+        let error = expect_error_text(harness.call(tool, json!({"ticket": "x"})).await);
+        assert!(
+            error.contains("tool not found"),
+            "calling {tool} in readonly mode should be rejected, got: {error}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn create_upload_link_rejects_a_replace_handle_that_is_not_one_path_segment() {
+    let server = GrampsMcpServer::new(test_config(false))
+        .expect("test config should build a valid server")
+        .with_upload_links(upload_links());
+    let harness = McpHarness::serve(server).await;
+
+    for handle in [".", "..", "../people", "H1/file", "H1 H2", "H1?keys=handle"] {
+        let error = expect_error_text(
+            harness
+                .call("create_upload_link", json!({"replace_handle": handle}))
+                .await,
+        );
+        assert!(
+            error.contains("is not a media handle") && error.contains("No upload link was created"),
+            "{handle:?} got: {error}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn create_upload_link_rejects_description_or_privacy_with_replace_handle() {
+    let server = GrampsMcpServer::new(test_config(false))
+        .expect("test config should build a valid server")
+        .with_upload_links(upload_links());
+    let harness = McpHarness::serve(server).await;
+
+    for arguments in [
+        json!({"replace_handle": "H1", "description": "New description"}),
+        json!({"replace_handle": "H1", "is_private": true}),
+    ] {
+        let error = expect_error_text(harness.call("create_upload_link", arguments).await);
+        assert!(
+            error.contains("replace_handle") && error.contains("No upload link was created"),
+            "got: {error}"
+        );
+    }
 }
 
 // ── Early validation branches (rejected before any Gramps Web request) ────

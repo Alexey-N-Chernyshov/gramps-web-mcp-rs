@@ -21,15 +21,17 @@ use crate::{
     client::GrampsClient,
     config::Config,
     tools::{create, delete, get, media, merge, query, search, update},
+    upload::{self, UploadLinks, UploadTarget},
 };
 use base64::Engine as _;
 use http::request::Parts;
 use params::{
     CreateCitationInput, CreateEventInput, CreateFamilyInput, CreateMediaInput, CreateNoteInput,
     CreatePersonInput, CreatePlaceInput, CreateRepositoryInput, CreateSourceInput, CreateTagInput,
-    DeleteObjectInput, GetMediaFileInput, GetObjectInput, HandleInput, HandlePairInput,
-    ListObjectsInput, MergeFamilyInput, MergeInput, MergePersonInput, ObjectTypeInput,
-    ProfileSection, QueryObjectInput, ReplaceMediaFileInput, SearchInput, UpdateInput,
+    CreateUploadLinkInput, DeleteObjectInput, GetMediaFileInput, GetObjectInput,
+    GetUploadStatusInput, HandleInput, HandlePairInput, ListObjectsInput, MergeFamilyInput,
+    MergeInput, MergePersonInput, ObjectTypeInput, ProfileSection, QueryObjectInput,
+    ReplaceMediaFileInput, SearchInput, UpdateInput,
 };
 use rmcp::{
     handler::server::{
@@ -54,6 +56,10 @@ pub struct GrampsMcpServer {
     client: Option<GrampsClient>,
     tools: ToolRouter<Self>,
     readonly: bool,
+    /// One-time upload links. `None` hides `UPLOAD_TOOLS`: over stdio (no HTTP
+    /// server to upload to), in read-only mode, and over HTTP when the server
+    /// doesn't know its public URL — see `with_upload_links`.
+    uploads: Option<UploadLinks>,
 }
 
 impl GrampsMcpServer {
@@ -66,6 +72,9 @@ impl GrampsMcpServer {
             for name in WRITE_TOOLS {
                 tools.disable_route(*name);
             }
+        }
+        for name in UPLOAD_TOOLS {
+            tools.disable_route(*name);
         }
         let client = if let Some(token) = config.gramps_sync_token {
             let auth = SyncTokenSource::new(config.gramps_api_url.clone(), token, http.clone());
@@ -98,7 +107,21 @@ impl GrampsMcpServer {
             client,
             tools,
             readonly: config.gramps_readonly,
+            uploads: None,
         })
+    }
+
+    /// Publishes `UPLOAD_TOOLS`, backed by `links`. Only the HTTP transport
+    /// calls this (`app::build_app`), with the same `links` its upload route
+    /// consumes tickets from. A no-op in read-only mode.
+    pub fn with_upload_links(mut self, links: UploadLinks) -> Self {
+        if !self.readonly {
+            for name in UPLOAD_TOOLS {
+                self.tools.enable_route(name);
+            }
+            self.uploads = Some(links);
+        }
+        self
     }
 
     /// Resolves the Gramps identity for the current call: the per-request
@@ -145,6 +168,7 @@ const WRITE_TOOLS: &[&str] = &[
     "update_source",
     "update_tag",
     "replace_media_file",
+    "create_upload_link",
     "delete_object",
     "merge_citation",
     "merge_event",
@@ -156,6 +180,10 @@ const WRITE_TOOLS: &[&str] = &[
     "merge_repository",
     "merge_source",
 ];
+
+/// Tools that only exist with one-time upload links (see `with_upload_links`):
+/// hidden unless the HTTP transport enabled them, whatever `WRITE_TOOLS` says.
+const UPLOAD_TOOLS: &[&str] = &["create_upload_link", "get_upload_status"];
 
 fn ok_json(v: serde_json::Value) -> Result<CallToolResult, McpError> {
     let text = serde_json::to_string_pretty(&v).unwrap_or_default();
@@ -869,6 +897,55 @@ cross-checked against the file's actual content.")]
         })
     }
 
+    #[tool(description = "\
+Get a one-time link to upload a local file straight over HTTP (e.g. with curl) instead \
+of sending it as data_base64 — the way to add a file too large to write out as text. The \
+upload creates a media record, or replaces the file of `replace_handle`. Returns the URL \
+(valid once, for a few minutes), the size limit and a curl command; the upload's own \
+response carries the new handle.")]
+    async fn create_upload_link(
+        &self,
+        Parameters(CreateUploadLinkInput {
+            description,
+            mime,
+            is_private,
+            replace_handle,
+        }): Parameters<CreateUploadLinkInput>,
+        context: RequestContext<RoleServer>,
+    ) -> Result<CallToolResult, McpError> {
+        let client = self.client_for(&context)?;
+        let Some(links) = &self.uploads else {
+            return api_err("upload links are not enabled on this server");
+        };
+        let target = UploadTarget {
+            description,
+            mime,
+            is_private,
+            replace_handle,
+        };
+        upload::create_link(links, client, target)
+            .await
+            .map_or_else(api_err, ok_json)
+    }
+
+    #[tool(description = "\
+Check what became of a link from create_upload_link: pending, uploading, done (with the \
+media handle), failed (with the reason) or expired. Use it when the upload's own response \
+was lost, before uploading the same file again.")]
+    async fn get_upload_status(
+        &self,
+        Parameters(GetUploadStatusInput { ticket }): Parameters<GetUploadStatusInput>,
+        context: RequestContext<RoleServer>,
+    ) -> Result<CallToolResult, McpError> {
+        let client = self.client_for(&context)?;
+        let Some(links) = &self.uploads else {
+            return api_err("upload links are not enabled on this server");
+        };
+        upload::link_status(links, &client, &ticket)
+            .await
+            .map_or_else(api_err, ok_json)
+    }
+
     // ── Update ──────────────────────────────────────────────────────────────
 
     #[tool(
@@ -1259,6 +1336,9 @@ impl ServerHandler for GrampsMcpServer {
         } else {
             WRITE_GUIDANCE
         });
+        if self.uploads.is_some() {
+            instructions.push_str(UPLOAD_GUIDANCE);
+        }
         ServerConfig::new(
             ServerCapabilities::builder()
                 .enable_tools()
@@ -1395,6 +1475,10 @@ available.";
 const READONLY_NOTICE: &str = "\nThis server is in read-only mode: create/update/delete/merge \
 tools are not published. If asked to change data, say so instead of retrying a write call.";
 
+const UPLOAD_GUIDANCE: &str = "\nTo attach a file from your own machine, prefer \
+create_upload_link (then send the file with the curl command it returns) over create_media's \
+or replace_media_file's data_base64, which only suits small files.";
+
 // See the WORKAROUND comment on list_tools above.
 fn fix_schema(v: &mut serde_json::Value) {
     match v {
@@ -1418,6 +1502,27 @@ mod tests {
         assert!(!INSTRUCTIONS.trim().is_empty());
         assert!(!WRITE_GUIDANCE.trim().is_empty());
         assert!(!READONLY_NOTICE.trim().is_empty());
+        assert!(!UPLOAD_GUIDANCE.trim().is_empty());
+    }
+
+    /// Every name in `WRITE_TOOLS`/`UPLOAD_TOOLS` must be a real tool: a typo
+    /// there would silently leave the tool published in read-only or stdio mode.
+    #[test]
+    fn hidden_tool_lists_only_name_real_tools() {
+        let real_tools: std::collections::HashSet<String> = GrampsMcpServer::tool_router()
+            .list_all()
+            .into_iter()
+            .map(|tool| tool.name.to_string())
+            .collect();
+        for name in WRITE_TOOLS.iter().chain(UPLOAD_TOOLS) {
+            assert!(real_tools.contains(*name), "`{name}` is not a tool");
+        }
+        for name in ["create_upload_link", "create_media", "replace_media_file"] {
+            assert!(
+                UPLOAD_GUIDANCE.contains(name) && real_tools.contains(name),
+                "UPLOAD_GUIDANCE should mention the real tool `{name}`"
+            );
+        }
     }
 
     /// Catches drift if a tool named here gets renamed and the instructions

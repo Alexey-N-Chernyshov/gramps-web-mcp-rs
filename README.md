@@ -19,6 +19,7 @@ Built with three priorities: efficiency in every sense (small footprint, low tok
 - Full CRUD for every Gramps object type (person, family, event, place, source, citation, repository, note, media, tag), plus merge for every type Gramps itself supports merging on.
 - Structured queries: GOQL expressions and Gramps' own native filter rules — not just free-text search.
 - Per-user OAuth 2.1 (Authorization Code + PKCE + Dynamic Client Registration) or a static bearer token, for the HTTP transport.
+- Media files uploaded straight over HTTP through one-time links, instead of passing through the model as base64 (HTTP transport).
 - Read-only mode that exposes only read tools.
 
 See the wiki's [Alternatives](https://github.com/Alexey-N-Chernyshov/gramps-web-mcp-rs/wiki/Alternatives) page for how this compares to other options.

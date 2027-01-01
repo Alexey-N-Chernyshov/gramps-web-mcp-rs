@@ -379,6 +379,26 @@ pub struct CreateMediaInput {
 }
 
 #[derive(Deserialize, JsonSchema)]
+pub struct CreateUploadLinkInput {
+    /// Description of the new media record. Not allowed with `replace_handle`.
+    pub description: Option<String>,
+    /// MIME type of the file that will be uploaded, e.g. "application/pdf". Cross-checked
+    /// against the uploaded content; detected from it if omitted.
+    pub mime: Option<String>,
+    /// Whether the new media should be marked private. Not allowed with `replace_handle`.
+    pub is_private: Option<bool>,
+    /// Handle of an existing media object: the upload replaces its file in place (as
+    /// replace_media_file does) instead of creating a new record.
+    pub replace_handle: Option<String>,
+}
+
+#[derive(Deserialize, JsonSchema)]
+pub struct GetUploadStatusInput {
+    /// The `ticket` returned by create_upload_link (the whole link is accepted too).
+    pub ticket: String,
+}
+
+#[derive(Deserialize, JsonSchema)]
 pub struct GetMediaFileInput {
     pub handle: String,
     /// Maximum number of bytes to return. Must not exceed the server's configured media size
