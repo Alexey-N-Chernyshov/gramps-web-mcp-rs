@@ -96,6 +96,12 @@ pub struct Config {
     pub mcp_oauth_storage_key: Option<SecretString>,
     #[serde(default)]
     pub mcp_oauth_public_url: Option<Url>,
+    /// This server's externally-visible base URL when OAuth is off, used to
+    /// build one-time upload links (`create_upload_link`). In OAuth mode
+    /// `mcp_oauth_public_url` already says it, so this one is optional there
+    /// and must match if set. Unset (and OAuth off): no upload links.
+    #[serde(default)]
+    pub mcp_public_url: Option<Url>,
 }
 
 impl Config {
@@ -124,9 +130,45 @@ impl Config {
         }
     }
 
+    /// The base URL one-time upload links are built on: `MCP_OAUTH_PUBLIC_URL`
+    /// in OAuth mode, `MCP_PUBLIC_URL` otherwise. `None` means the server
+    /// doesn't know its own public address, so it can't hand out links.
+    pub fn upload_base_url(&self) -> Option<&Url> {
+        if self.mcp_oauth_enabled {
+            self.mcp_oauth_public_url.as_ref()
+        } else {
+            self.mcp_public_url.as_ref()
+        }
+    }
+
     fn validate(&self) -> Result<()> {
         if let Some(raw) = &self.mcp_allowed_origins {
             parse_allowed_origins(raw)?;
+        }
+
+        if let Some(public_url) = &self.mcp_public_url {
+            if !matches!(public_url.scheme(), "http" | "https") || public_url.host().is_none() {
+                return Err(Error::Invalid(
+                    "MCP_PUBLIC_URL must be an http:// or https:// URL".into(),
+                ));
+            }
+            if public_url.query().is_some() || public_url.fragment().is_some() {
+                return Err(Error::Invalid(
+                    "MCP_PUBLIC_URL must not carry a query string or a fragment".into(),
+                ));
+            }
+            if self.mcp_oauth_enabled
+                && self
+                    .mcp_oauth_public_url
+                    .as_ref()
+                    .is_some_and(|oauth_url| !same_base_url(oauth_url, public_url))
+            {
+                return Err(Error::Invalid(
+                    "MCP_PUBLIC_URL differs from MCP_OAUTH_PUBLIC_URL: in OAuth mode the latter \
+                     is used for upload links too, so unset MCP_PUBLIC_URL or make them equal"
+                        .into(),
+                ));
+            }
         }
 
         // Exactly one of three auth methods: OAuth, a static access token, or
@@ -175,6 +217,10 @@ impl Config {
         }
         Ok(())
     }
+}
+
+fn same_base_url(a: &Url, b: &Url) -> bool {
+    a.as_str().trim_end_matches('/') == b.as_str().trim_end_matches('/')
 }
 
 pub fn parse_allowed_hosts(raw: &str) -> Vec<String> {
@@ -246,6 +292,7 @@ mod tests {
             mcp_oauth_storage_path: default_oauth_storage_path(),
             mcp_oauth_storage_key: None,
             mcp_oauth_public_url: None,
+            mcp_public_url: None,
         }
     }
 
@@ -396,6 +443,71 @@ mod tests {
         };
         let err = config.validate().unwrap_err();
         assert!(matches!(err, Error::Invalid(_)));
+    }
+
+    fn static_config_with_public_url(public_url: &str) -> Config {
+        Config {
+            gramps_sync_token: Some("token".to_string().into()),
+            mcp_public_url: Some(public_url.parse().unwrap()),
+            ..base_config()
+        }
+    }
+
+    #[test]
+    fn validate_accepts_http_and_https_public_url() {
+        assert!(static_config_with_public_url("https://mcp.example.com")
+            .validate()
+            .is_ok());
+        assert!(static_config_with_public_url("http://192.0.2.20:3000")
+            .validate()
+            .is_ok());
+        assert!(
+            static_config_with_public_url("https://gramps.example.com/mcp")
+                .validate()
+                .is_ok()
+        );
+    }
+
+    #[test]
+    fn validate_rejects_public_url_with_other_scheme_query_or_fragment() {
+        for bad in [
+            "ftp://mcp.example.com",
+            "https://mcp.example.com/?x=1",
+            "https://mcp.example.com/#top",
+        ] {
+            let err = static_config_with_public_url(bad).validate().unwrap_err();
+            assert!(matches!(err, Error::Invalid(_)), "{bad} should be rejected");
+        }
+    }
+
+    #[test]
+    fn validate_rejects_public_url_that_differs_from_oauth_public_url() {
+        let config = Config {
+            mcp_public_url: Some("https://other.example.com".parse().unwrap()),
+            ..oauth_config()
+        };
+        let err = config.validate().unwrap_err();
+        assert!(matches!(err, Error::Invalid(_)));
+
+        let config = Config {
+            mcp_public_url: Some("https://mcp.invalid/".parse().unwrap()),
+            ..oauth_config()
+        };
+        assert!(config.validate().is_ok());
+    }
+
+    #[test]
+    fn upload_base_url_follows_the_auth_mode() {
+        let config = static_config_with_public_url("https://mcp.example.com/base");
+        assert_eq!(
+            config.upload_base_url().map(Url::as_str),
+            Some("https://mcp.example.com/base")
+        );
+        assert_eq!(
+            oauth_config().upload_base_url().map(Url::as_str),
+            Some("https://mcp.invalid/")
+        );
+        assert!(base_config().upload_base_url().is_none());
     }
 
     #[test]

@@ -71,6 +71,7 @@ fn test_config_for(base_url: &str, readonly: bool) -> Config {
         mcp_oauth_storage_path: "/tmp/unused-mcp-harness-tests.json".to_string(),
         mcp_oauth_storage_key: None,
         mcp_oauth_public_url: None,
+        mcp_public_url: None,
     }
 }
 
@@ -95,9 +96,16 @@ impl McpHarness {
     }
 
     pub async fn new(config: Config) -> Self {
+        let server = GrampsMcpServer::new(config).expect("test config should build a valid server");
+        Self::serve(server).await
+    }
+
+    /// Like [`McpHarness::new`], for a server the caller built itself — e.g. one with upload
+    /// links enabled (`GrampsMcpServer::with_upload_links`), which `new` never does: it builds
+    /// the server the way the stdio transport does.
+    pub async fn serve(server: GrampsMcpServer) -> Self {
         let (server_transport, client_transport) = tokio::io::duplex(64 * 1024);
 
-        let server = GrampsMcpServer::new(config).expect("test config should build a valid server");
         tokio::spawn(async move {
             let running = server
                 .serve(server_transport)

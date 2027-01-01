@@ -14,6 +14,7 @@
 
 use std::sync::Arc;
 
+use base64::Engine as _;
 use serde::de::DeserializeOwned;
 use url::Url;
 
@@ -75,6 +76,16 @@ impl GrampsClient {
 
     async fn bearer(&self) -> Result<String> {
         Ok(self.auth.get_token().await?)
+    }
+
+    /// The Gramps Web user this client acts as right now: the `sub` claim of its access
+    /// token, which Gramps Web sets to the user's own ID. Costs no request beyond whatever
+    /// the token source needs to hand out a valid token, and fails the same way a real call
+    /// would if it can't (expired OAuth session, disabled account).
+    pub async fn user_id(&self) -> Result<String> {
+        let token = self.bearer().await?;
+        token_subject(&token)
+            .ok_or_else(|| Error::Parse("the Gramps access token carries no `sub` claim".into()))
     }
 
     /// GET /api/{path} and deserialise the response body.
@@ -283,5 +294,44 @@ impl GrampsClient {
                 body: format!("JSON parse error ({e}); raw body: {body}"),
             }
         })
+    }
+}
+
+/// Reads the `sub` claim out of a JWT's payload, without verifying the signature: the token
+/// comes straight from Gramps Web through our own token source, and Gramps Web verifies it
+/// again on every request it is sent with.
+fn token_subject(token: &str) -> Option<String> {
+    let payload = token.split('.').nth(1)?;
+    let decoded = base64::engine::general_purpose::URL_SAFE_NO_PAD
+        .decode(payload)
+        .ok()?;
+    let claims: serde_json::Value = serde_json::from_slice(&decoded).ok()?;
+    claims["sub"]
+        .as_str()
+        .filter(|sub| !sub.is_empty())
+        .map(str::to_string)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn jwt_with_payload(payload: serde_json::Value) -> String {
+        let encoded = base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(payload.to_string());
+        format!("eyJhbGciOiJIUzI1NiJ9.{encoded}.sig")
+    }
+
+    #[test]
+    fn token_subject_reads_the_sub_claim() {
+        let jwt = jwt_with_payload(serde_json::json!({"sub": "user-guid-1", "exp": 1}));
+        assert_eq!(token_subject(&jwt).as_deref(), Some("user-guid-1"));
+    }
+
+    #[test]
+    fn token_subject_is_none_without_a_usable_sub() {
+        assert!(token_subject(&jwt_with_payload(serde_json::json!({"exp": 1}))).is_none());
+        assert!(token_subject(&jwt_with_payload(serde_json::json!({"sub": ""}))).is_none());
+        assert!(token_subject("not-a-jwt").is_none());
+        assert!(token_subject("a.b.c").is_none());
     }
 }

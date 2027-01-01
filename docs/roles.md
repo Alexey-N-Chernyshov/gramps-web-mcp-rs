@@ -23,6 +23,7 @@ Verified against the `gramps-web-api` endpoints the tools call (`require_permiss
 | Delete                                                     | `DeleteObject`                                                 | Editor                      |
 | Merge                                                      | `EditObject` + `DeleteObject`                                  | Editor                      |
 | Media file replace                                         | `EditObject`                                                   | Editor                      |
+| Upload link (new record / `replace_handle`)                | `AddObject` + `EditObject` / `EditObject`                      | Editor                      |
 
 ## Recommendations
 

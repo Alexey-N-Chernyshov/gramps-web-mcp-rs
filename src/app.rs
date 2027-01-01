@@ -21,11 +21,17 @@ use rmcp::transport::streamable_http_server::{
 use secrecy::ExposeSecret;
 use tower_http::cors::{AllowOrigin, CorsLayer};
 
-use crate::{app_error::AppError, config::Config, http_auth, oauth, server};
+use crate::{
+    app_error::AppError,
+    config::Config,
+    http_auth, oauth, server,
+    upload::{self, UploadLinks},
+};
 
 /// Builds the HTTP transport's full router: the MCP service nested at `/mcp` behind whichever
-/// auth mode `config` selects (per-user OAuth, a static bearer token, or none), `/health`, CORS
-/// (only when `MCP_ALLOWED_ORIGINS` is set), and request tracing. Doesn't bind a listener or
+/// auth mode `config` selects (per-user OAuth, a static bearer token, or none), the one-time
+/// upload route (only when the server knows its public URL and isn't read-only), `/health`,
+/// CORS (only when `MCP_ALLOWED_ORIGINS` is set), and request tracing. Doesn't bind a listener or
 /// serve — that's `main.rs`'s job — so tests can exercise this exact router without a real
 /// Gramps Web backend behind it (constructing the server does no network I/O).
 pub async fn build_app(config: Config) -> Result<axum::Router, AppError> {
@@ -52,7 +58,25 @@ pub async fn build_app(config: Config) -> Result<axum::Router, AppError> {
         }
     };
 
+    // Upload links need an address to put in the link, and the server only knows its own
+    // from configuration: never from the request's Host header.
+    let upload_links = match (config.upload_base_url(), config.gramps_readonly) {
+        (Some(public_url), false) => Some(UploadLinks::new(public_url, max_media_bytes)),
+        (Some(_), true) => None,
+        (None, _) => {
+            tracing::info!(
+                "upload links disabled (create_upload_link is not published): set \
+                 MCP_PUBLIC_URL to this server's public address to enable them"
+            );
+            None
+        }
+    };
+
     let mcp_server = server::GrampsMcpServer::new(config)?;
+    let mcp_server = match &upload_links {
+        Some(links) => mcp_server.with_upload_links(links.clone()),
+        None => mcp_server,
+    };
 
     let http_config = match allowed_hosts_raw.as_deref() {
         Some(raw) => {
@@ -81,6 +105,12 @@ pub async fn build_app(config: Config) -> Result<axum::Router, AppError> {
     // calls — some reverse proxies (and flaky tunnels) mishandle chunked
     // text/event-stream bodies.
     .with_json_response(true);
+    // rmcp checks Host and Origin inside its own service, for `/mcp` only. The upload route
+    // applies the same two lists itself.
+    let upload_guard = upload::RequestGuard::new(
+        http_config.allowed_hosts.clone(),
+        http_config.allowed_origins.clone(),
+    );
 
     let mut session_manager = LocalSessionManager::default();
     session_manager.session_config.keep_alive = keep_alive;
@@ -149,11 +179,30 @@ pub async fn build_app(config: Config) -> Result<axum::Router, AppError> {
     };
 
     let app = mcp_router.route("/health", axum::routing::get(|| async { "ok" }));
+    // Merged after the auth `route_layer` above, so it sits outside it: an upload carries no
+    // bearer token, its ticket is the credential.
+    let app = match upload_links {
+        Some(links) => app.merge(upload::router(links, upload_guard)),
+        None => app,
+    };
     let app = match cors {
         Some(cors) => app.layer(cors),
         None => app,
     };
-    let app = app.layer(tower_http::trace::TraceLayer::new_for_http());
+    // Same span as tower-http's default, except that an upload link's ticket never reaches
+    // the logs.
+    let app = app.layer(
+        tower_http::trace::TraceLayer::new_for_http().make_span_with(
+            |request: &axum::extract::Request| {
+                tracing::debug_span!(
+                    "request",
+                    method = %request.method(),
+                    uri = %upload::redact_uri(request.uri()),
+                    version = ?request.version(),
+                )
+            },
+        ),
+    );
 
     Ok(app)
 }
@@ -184,6 +233,7 @@ mod tests {
             mcp_oauth_storage_path: "/tmp/unused-build-app-tests.json".to_string(),
             mcp_oauth_storage_key: None,
             mcp_oauth_public_url: None,
+            mcp_public_url: None,
         }
     }
 
